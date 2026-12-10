@@ -1,6 +1,6 @@
 # DESIGN
 
-How the backend works and why it is built this way. Written for myself: every section is something I should be able to explain at a whiteboard. It grows with each build step; this version covers the core system and horizontal scaling (step 1). Observability, load-test method, failure results and optimizations are added in later steps.
+How the backend works and why it is built this way. Written for myself: every section is something I should be able to explain at a whiteboard. It grows with each build step; this version covers the core system, horizontal scaling, observability and the load-test method with the baseline capacity findings. Failure results and optimizations are added in later steps.
 
 ## 1. The problem and the shape of the answer
 
@@ -150,7 +150,18 @@ Tracing follows one edit only. A client that wants a trace puts a W3C `tracepare
 
 Logs are pino JSON lines (`time, level, msg, gw, doc, conn, user, code, reason, ms, trace_id`). The test feeds a token through both the header and the query string and asserts that neither the token, its payload, nor document content ever appears in the log output.
 
-## 14. Things I know are not perfect
+## 14. Load-test method and what the baseline showed
+
+`loadtest/k6/editors.js` runs in the `grafana/k6:1.4.0` container on core 21. One k6 VU hosts 20 editors, each its own WebSocket. An editor appends a token `<13-digit ms>:<editor>;` to its document every 0.5 s (jittered, open loop: the timer fires whether or not the previous ack arrived, so a slow server cannot slow the offered load and hide its own latency). Every other editor of that document decodes the update with a hand-written Yjs decoder and records `now - timestamp in the token`; same process, same clock, 1 ms resolution. That is the end-to-end sync latency. The ladder adds `STEP_EDITORS` editors per 45 s step; only the last 30 s of each step count.
+
+Why it is built this way, and what I learnt:
+- **A knee needs the generator not to be the limit.** k6 has one core. Decoding every update cost 86 % of it at 500 editors, so large ladders decode every 4th update (`LATENCY_SAMPLE_EVERY`); a step is invalid when k6 uses more than 85 % of its core, which marks the top of the 4-gateway ladders invalid instead of letting a k6 stall pass as a server knee.
+- **Server histograms are not enough.** With one gateway at 500 editors the server-side sync latency p99 was 7 ms while end-to-end p99 was 202 ms: the waiting happens in socket queues while the process is throttled by its CPU quota, before the server's clock starts. Only the end-to-end number shows the knee.
+- **The load balancer is part of the system under test.** At the quota a gateway answered `/healthz` slowly, HAProxy marked it down and `shutdown-sessions` closed all of its sockets. I raised the check timeout to 4 s and `fall` to 3 (section 12) and kept the liveness semantics; a node that cannot answer for 3 checks in a row is still evicted, which was seen once past the knee (LOADTEST.md E1).
+- **The acknowledged-edit audit runs after every ladder**, past the knee too: k6 prints each editor's last acknowledged clock, `scripts/verify.ts` merges snapshot + log from Postgres and checks the state vector covers it. 0 missing in all 25 runs so far.
+- **Baseline scaling is honest, not flattering.** One to two gateways gave about 1.5x sustained editors, two to four gave 1.0x on this host (shared cores, k6 on the same host, round-robin routing so every gateway handles every document). Whether hash routing (O3) or batching (O1) moves the four-node result is what step 3 measures.
+
+## 15. Things I know are not perfect
 
 - The dev login is not authentication in any real sense.
 - Compaction takes an exclusive lock per document; a very large document makes appends to it wait for the merge.

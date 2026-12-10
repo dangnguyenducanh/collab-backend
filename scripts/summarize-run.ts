@@ -121,16 +121,19 @@ for (const st of k6.per_step as Array<Record<string, any>>) { // eslint-disable-
 }
 
 // ---- run level ------------------------------------------------------------------------------------------
+// Fatal: the acknowledged-edit audit or the decoder failed. Socket trouble (errors, early closes, editors that never
+// connected) only invalidates the run when it hit a step BEFORE the knee; past the knee an overloaded gateway may be
+// evicted by the load balancer's health check (LOADTEST.md E1 e1-g2-A-r1), which the step table already shows and which
+// must not turn the valid steps below the knee hollow. Such a run is kept as valid with the socket notes listed.
 const runNotes: string[] = [];
+const socketNotes: string[] = [];
 if (!audit) runNotes.push("no audit result");
 else if (audit.missing !== 0) runNotes.push(`AUDIT FAILED: ${audit.missing} acknowledged items missing`);
 if (k6.totals.decode_errors !== 0) runNotes.push(`${k6.totals.decode_errors} decode errors`);
 const maxEditors = k6.steps * k6.step_editors;
-if (k6.totals.ws_errors > 0.001 * maxEditors) runNotes.push(`${k6.totals.ws_errors} websocket errors (> 0.1 % of ${maxEditors} editors)`);
-if (k6.totals.ws_early_closes > 0) runNotes.push(`${k6.totals.ws_early_closes} sockets closed before the end`);
-if (k6.totals.editors_hello_total < maxEditors) runNotes.push(`only ${k6.totals.editors_hello_total}/${maxEditors} editors ever connected`);
-const runValid = runNotes.length === 0;
-
+if (k6.totals.ws_errors > 0.001 * maxEditors) socketNotes.push(`${k6.totals.ws_errors} websocket errors (> 0.1 % of ${maxEditors} editors)`);
+if (k6.totals.ws_early_closes > 0) socketNotes.push(`${k6.totals.ws_early_closes} sockets closed before the end`);
+if (k6.totals.editors_hello_total < maxEditors) socketNotes.push(`only ${k6.totals.editors_hello_total}/${maxEditors} editors ever connected`);
 // Knee (9.4): first step whose p99 > 200 ms. Sustained = editors at the last valid step before it with p99 <= 200.
 const LIMIT = 200;
 const kneeRow = rows.find((r) => (r.sync_p99_ms as number | null) !== null && (r.sync_p99_ms as number) > LIMIT);
@@ -140,12 +143,20 @@ for (const r of rows) {
   if (r.step_valid && (r.sync_p99_ms as number | null) !== null && (r.sync_p99_ms as number) <= LIMIT) sustained = r.editors as number;
 }
 const limited = !kneeRow;
+const preKnee = rows.filter((r) => !kneeRow || (r.step as number) < (kneeRow.step as number));
+const connTrouble = preKnee.some((r) => /connected|connections|ack ratio/.test(String(r.step_notes)));
+let socketNote = "";
+if (socketNotes.length) {
+  if (connTrouble || limited) runNotes.push(...socketNotes);
+  else socketNote = `after the knee only: ${socketNotes.join("; ")}`;
+}
+const runValid = runNotes.length === 0;
 for (const r of rows) Object.assign(r, { run_valid: runValid });
 
 const summary = {
   ...meta, start_ms: startMs, ended: new Date().toISOString(),
   k6: { steps: k6.steps, step_editors: k6.step_editors, step_s: k6.step_s, ramp_s: k6.ramp_s, vus: k6.vus, editors_per_vu: k6.editors_per_vu, edit_hz: k6.edit_hz, latency_sample_every: k6.latency_sample_every, docs: k6.docs, totals: k6.totals },
-  audit, run_valid: runValid, run_notes: runNotes,
+  audit, run_valid: runValid, run_notes: runNotes, socket_note: socketNote,
   knee_editors: kneeRow ? kneeRow.editors : null, sustained_editors: sustained, ladder_limited: limited,
   steps: rows,
 };
@@ -183,7 +194,7 @@ const entry = `### ${run} (${runValid ? "valid" : "INVALID: " + runNotes.join(";
 - host load average (1 min) at start / end: ${meta.load_start} / ${meta.load_end}
 - audit: ${audit ? `${audit.docs} documents, ${audit.acked_clients} editors' acknowledged prefixes checked, **${audit.missing} missing**` : "none"}
 - result: ${limited ? `no step above ${LIMIT} ms (ladder- or generator-limited, highest step ${rows[rows.length - 1]?.editors} editors)` : `knee at ${kneeRow!.editors} editors (p99 ${f(kneeRow!.sync_p99_ms)} ms)`}; sustained editors (p99 <= ${LIMIT} ms, valid): ${sustained ?? "none"}
-- files: \`results/runs/${run}.json\` (raw files are gitignored: \`results/raw/${run}/\`)
+${socketNote ? `- note: ${socketNote} (an overloaded gateway was marked down by the load balancer health check; the steps below the knee are unaffected)\n` : ""}- files: \`results/runs/${run}.json\` (raw files are gitignored: \`results/raw/${run}/\`)
 
 ${table}
 `;

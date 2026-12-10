@@ -14,11 +14,12 @@ import matplotlib.pyplot as plt
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--config", default="baseline")
+ap.add_argument("--prefix", default="e1,e2", help="run-id prefixes to plot (the calibration and smoke runs are left out)")
 ap.add_argument("--csv", default="results/capacity.csv")
 ap.add_argument("--out", default="results/capacity_p99.png")
 a = ap.parse_args()
 
-rows = [r for r in csv.DictReader(open(a.csv)) if r["config"] == a.config]
+rows = [r for r in csv.DictReader(open(a.csv)) if r["config"] == a.config and r["run"].startswith(tuple(a.prefix.split(",")))]
 if not rows:
     raise SystemExit(f"no rows for config {a.config}")
 f = lambda r, k: float(r[k]) if r.get(k) not in (None, "") else None
@@ -35,7 +36,7 @@ for c, lad in enumerate(ladders):
         runs = len({r["run"] for r in sel})
         for ax_i, key, log in ((0, "sync_p99_ms", True), (1, "gw_cpu_pct_of_quota", False)):
             ax = axes[ax_i][c]
-            pts = [(x, [f(r, key) for r in by[x] if f(r, key) is not None], sum(r["step_valid"] == "True" and r["run_valid"] == "True" for r in by[x]) * 2 > len(by[x])) for x in xs]
+            pts = [(x, [f(r, key) for r in by[x] if f(r, key) is not None], sum(r["step_valid"].lower() == "true" and r["run_valid"].lower() == "true" for r in by[x]) * 2 > len(by[x])) for x in xs]
             pts = [p for p in pts if p[1]]
             if not pts:
                 continue
