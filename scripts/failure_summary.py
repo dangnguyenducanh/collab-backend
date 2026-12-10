@@ -18,7 +18,7 @@ ap.add_argument("--rep", type=int, default=1)
 ap.add_argument("--png", default="results/failure_timeline.png")
 a = ap.parse_args()
 
-ORDER = ["gateway-kill-g2", "gateway-kill-g4", "gateway-kill-hash-g2", "gateway-kill-hash-g4", "redis-restart-g2", "pg-partition-g2"]
+ORDER = ["gateway-kill-g2", "gateway-kill-g4", "gateway-kill-hash-g2", "gateway-kill-hash-g4", "gateway-kill-hash-g4-final", "redis-restart-g2", "pg-partition-g2"]
 def cell(s, d=0):
     return "-" if not s else f"{s['median']:.{d}f} [{s['min']:.{d}f}-{s['max']:.{d}f}]"
 
@@ -31,13 +31,13 @@ for name in ORDER:
     d = json.load(open(f)); data[name] = d
     s = d["summary"]
     rec = "-" if not s["reconnect_p50_ms"] else f"{cell(s['reconnect_p50_ms'])} / {cell(s['reconnect_p95_ms'])} / {cell(s['reconnect_max_ms'])}"
-    rows.append(f"| {s['scenario']} | {s['gateways']} | {s['lb_mode']} | {s['passed']}/{s['reps']} | {s['acked_items_total']} | {s['missing_total']} | {s['unacked_end_total']} | {rec} | {cell(s['longest_ack_latency_ms'])} | {cell(s['converge_after_fault_ms'])} | {cell(s['lb_down_detect_ms'])} | {cell(s['persist_queue_peak'])} | {cell(s['catchups_delta'])} |")
+    rows.append(f"| {name.rsplit('-g', 1)[0] + (' (re-run, final configuration)' if name.endswith('-final') else '')} | {s['gateways']} | {s['lb_mode']} | {s['passed']}/{s['reps']} | {s['acked_items_total']} | {s['missing_total']} | {s['unacked_end_total']} | {rec} | {cell(s['longest_ack_latency_ms'])} | {cell(s['converge_after_fault_ms'])} | {cell(s['lb_down_detect_ms'])} | {cell(s['persist_queue_peak'])} | {cell(s['catchups_delta'])} |")
 extra = []
 if "gateway-kill-hash-g2" in data or "gateway-kill-hash-g4" in data:
     extra.append("\nConsistent hashing: documents whose gateway changed when the node died (`placement`), per repetition")
     extra.append("| scenario | rep | documents on the dead gateway | moved at kill | only the dead gateway's documents moved |")
     extra.append("|---|---|---|---|---|")
-    for name in ("gateway-kill-hash-g2", "gateway-kill-hash-g4"):
+    for name in ("gateway-kill-hash-g2", "gateway-kill-hash-g4", "gateway-kill-hash-g4-final"):
         for r in data.get(name, {}).get("reps", []):
             p = r.get("placement")
             if p:

@@ -24,6 +24,7 @@ const args = process.argv.slice(2);
 const scenarioName = args[0];
 const opt = (n: string, d: number) => { const i = args.indexOf(`--${n}`); return i > 0 ? Number(args[i + 1]) : d; };
 const N = opt("gateways", 2), REPS = opt("reps", 5), CLIENTS = opt("clients", 40), DOCS = opt("docs", 8);
+const TAG = args.includes("--tag") ? `-${args[args.indexOf("--tag") + 1]}` : ""; // result file suffix, e.g. -final for the re-run on the final configuration
 const EDIT_HZ = opt("edit-hz", 8), DURATION_S = opt("duration", 60), FAULT_S = opt("fault-at", 20);
 const OUT_DIR = "results/failure", RAW_DIR = "results/raw/failure";
 if (!scenarioName || !scenarios[scenarioName]) { console.error(`usage: run.ts <${Object.keys(scenarios).join("|")}> --gateways N --reps R`); process.exit(2); }
@@ -230,7 +231,7 @@ async function repetition(rep: number) {
   }
 
   // ---- audit ---------------------------------------------------------------------------------------------------------
-  const rawDir = path.join(RAW_DIR, `${scenarioName}-g${N}-r${rep}`);
+  const rawDir = path.join(RAW_DIR, `${scenarioName}-g${N}${TAG}-r${rep}`);
   fs.mkdirSync(rawDir, { recursive: true });
   fs.writeFileSync(path.join(rawDir, "acks.jsonl"), st.acks.map((a) => JSON.stringify(a)).join("\n") + "\n");
   const audit = await verify(store, st.acks);
@@ -312,7 +313,7 @@ async function repetition(rep: number) {
 
 // ---- main -----------------------------------------------------------------------------------------------------------------
 fs.mkdirSync(OUT_DIR, { recursive: true });
-const outFile = path.join(OUT_DIR, `${scenarioName}-g${N}.json`);
+const outFile = path.join(OUT_DIR, `${scenarioName}-g${N}${TAG}.json`);
 const prev = fs.existsSync(outFile) ? (JSON.parse(fs.readFileSync(outFile, "utf8")).reps as Array<{ rep: number }>) : [];
 const reps: Array<Record<string, any>> = [...prev]; // eslint-disable-line @typescript-eslint/no-explicit-any
 for (let r = prev.length + 1; r <= REPS; r++) {
