@@ -1,0 +1,95 @@
+{
+ "checked": "2026-12-10T06:24:39.715Z",
+ "range_min": 15,
+ "gateway_targets": 2,
+ "gateway_targets_up": 2,
+ "dashboard_status": 200,
+ "dashboard_panels": 14,
+ "panels_with_data": 14,
+ "panels": [
+  {
+   "title": "Connections per gateway",
+   "series": 2,
+   "points": 120,
+   "ok": true
+  },
+  {
+   "title": "Open rooms per gateway",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "Messages per second",
+   "series": 2,
+   "points": 120,
+   "ok": true
+  },
+  {
+   "title": "Server sync latency (origin receive -> recipient socket)",
+   "series": 6,
+   "points": 360,
+   "ok": true
+  },
+  {
+   "title": "Ack latency p99 (EDIT received -> committed in Postgres)",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "Persist queue depth",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "Group-commit batch size (mean)",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "Event-loop lag p99 (max per second)",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "Gateway CPU (cores; quota 0.4)",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "Gateway RSS",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "Redis: publish errors and subscriber state",
+   "series": 2,
+   "points": 122,
+   "ok": true
+  },
+  {
+   "title": "WebSocket closes by code (per minute)",
+   "series": 1,
+   "points": 59,
+   "ok": true
+  },
+  {
+   "title": "Compactions per minute",
+   "series": 2,
+   "points": 117,
+   "ok": true
+  },
+  {
+   "title": "Updates committed per second",
+   "series": 3,
+   "points": 183,
+   "ok": true
+  }
+ ]
+}

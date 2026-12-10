@@ -8,7 +8,7 @@ N=${1:-1}; MODE=${2:-rr}; PROFILE=${3:-}
 scripts/make-env.sh >/dev/null
 export LB_MODE=$MODE
 args=(-p collab-backend)
-[ "$PROFILE" = obs ] && args+=(--profile obs)
+if [ "$PROFILE" = obs ]; then args+=(--profile obs); export OTEL_ENDPOINT=http://jaeger:4318; fi
 docker compose "${args[@]}" up -d --build --scale gateway="$N" --wait
 # HAProxy reads the config at start; recreate it when the mode changed.
 docker compose "${args[@]}" up -d --force-recreate --no-deps haproxy >/dev/null

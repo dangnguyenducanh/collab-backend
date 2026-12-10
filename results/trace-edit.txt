@@ -1,0 +1,8 @@
+trace 392ad72dd101a272966712fc0b51f498: 7 spans, gateways a0e66d86e27f + 0a8583dac2a6
+client.edit              collab-client   a0e66d86e27f   +0.0 ms  dur 14.31 ms
+  gateway.edit             collab-gateway  a0e66d86e27f   +5.5 ms  dur 1.49 ms
+    redis.publish            collab-gateway  a0e66d86e27f   +7.0 ms  dur 2.60 ms
+    persist.wait             collab-gateway  a0e66d86e27f   +7.8 ms  dur 6.24 ms
+        gateway.fanout           collab-gateway  0a8583dac2a6   +9.0 ms  dur 0.26 ms
+      gateway.redis_receive    collab-gateway  0a8583dac2a6   +9.0 ms  dur 0.88 ms
+          client.apply             collab-client   0a8583dac2a6   +11.2 ms  dur 0.00 ms

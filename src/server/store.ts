@@ -146,7 +146,7 @@ const rowToDoc = (r: { id: string; title: string; owner: string; link_access: "n
 // Group commit (SPEC 5.3). One flush loop, one batch in flight; whatever arrives during the round
 // trip becomes the next batch, so batching emerges under load without a timer.
 // ---------------------------------------------------------------------------------------------
-interface Entry { docId: string; update: Uint8Array; onDurable?: () => void }
+interface Entry { docId: string; update: Uint8Array; onDurable?: (batchSize: number) => void }
 
 export interface PersisterHooks {
   onBatch?: (size: number, seconds: number) => void;
@@ -172,7 +172,7 @@ export class Persister {
   get depth() { return this.queue.length; }
 
   /** Queue an update. `onDurable` runs after the batch containing it has committed. */
-  enqueue(docId: string, update: Uint8Array, onDurable?: () => void) {
+  enqueue(docId: string, update: Uint8Array, onDurable?: (batchSize: number) => void) {
     this.queue.push({ docId, update, onDurable });
     this.bytes += update.length;
     this.hooks.onDepth?.(this.queue.length);
@@ -210,7 +210,7 @@ export class Persister {
         this.hooks.onBatch?.(n, (performance.now() - t0) / 1000);
         this.hooks.onDepth?.(this.queue.length);
         for (const e of batch) {
-          try { e.onDurable?.(); } catch { /* a closed socket must not stall the loop */ }
+          try { e.onDurable?.(n); } catch { /* a closed socket must not stall the loop */ }
         }
         if (this.pressure && this.queue.length < this.opts.queueMax / 2 && this.bytes < this.opts.queueBytes / 2) {
           this.pressure = false;
@@ -229,7 +229,7 @@ export class Persister {
     if (!last) return Promise.resolve();
     return new Promise((resolve) => {
       const prev = last.onDurable;
-      last.onDurable = () => { prev?.(); resolve(); };
+      last.onDurable = (n) => { prev?.(n); resolve(); };
     });
   }
 

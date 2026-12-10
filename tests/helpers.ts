@@ -8,6 +8,7 @@ import * as Y from "yjs";
 import { CollabProvider, type WebSocketCtor } from "../src/client/provider.js";
 import { signToken } from "../src/server/auth.js";
 import { Gateway } from "../src/server/gateway.js";
+import type { Tracing } from "../src/server/tracing.js";
 
 export const JWT_SECRET = "test-secret-test-secret-test-secret";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -33,11 +34,11 @@ export async function waitFor(cond: () => boolean | Promise<boolean>, timeoutMs 
 }
 
 let gwCounter = 0;
-export async function startGw(over: Record<string, unknown> = {}) {
+export async function startGw(over: Record<string, unknown> = {}, logDest?: NodeJS.WritableStream, tracing?: Tracing) {
   return Gateway.start({
     port: 0, gatewayId: `gw${++gwCounter}`, jwtSecret: JWT_SECRET, databaseUrl: dbUrl(), redisUrl: redisUrl(),
     authDevLogin: true, logLevel: process.env.TEST_LOG ?? "silent", roomIdleMs: 30_000, ...over,
-  });
+  }, logDest, tracing);
 }
 
 export const token = (sub: string, name = sub, ttl = 3600) => signToken(JWT_SECRET, sub, name, ttl);

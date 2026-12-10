@@ -6,7 +6,9 @@
   "license": "MIT",
   "author": "dangnguyenducanh",
   "type": "module",
-  "engines": { "node": ">=22.12 <23" },
+  "engines": {
+    "node": ">=22.12 <23"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "build:web": "node scripts/build-web.mjs",
@@ -18,11 +20,10 @@
     "test:integration": "vitest run tests/integration"
   },
   "dependencies": {
-    "@opentelemetry/api": "1.9.1",
+    "@opentelemetry/api": "1.10.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.300.0",
-    "@opentelemetry/resources": "2.12.1",
-    "@opentelemetry/sdk-trace-base": "2.12.0",
-    "@opentelemetry/sdk-trace-node": "2.12.0",
+    "@opentelemetry/resources": "3.1.2",
+    "@opentelemetry/sdk-trace": "3.0.0",
     "ioredis": "5.11.1",
     "jose": "6.3.1",
     "lib0": "0.2.120",

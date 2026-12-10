@@ -1,0 +1,328 @@
+{
+ "data": [
+  {
+   "traceID": "392ad72dd101a272966712fc0b51f498",
+   "spans": [
+    {
+     "traceID": "392ad72dd101a272966712fc0b51f498",
+     "spanID": "4dafc51fea9c8787",
+     "operationName": "redis.publish",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "392ad72dd101a272966712fc0b51f498",
+       "spanID": "a6f3910764a094d8"
+      }
+     ],
+     "startTime": 1796883840853000,
+     "duration": 2600,
+     "tags": [
+      {
+       "key": "bytes",
+       "type": "int64",
+       "value": 29
+      },
+      {
+       "key": "gateway.id",
+       "type": "string",
+       "value": "a0e66d86e27f"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "collab"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1",
+     "warnings": null
+    },
+    {
+     "traceID": "392ad72dd101a272966712fc0b51f498",
+     "spanID": "ae912c1387ddbd87",
+     "operationName": "persist.wait",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "392ad72dd101a272966712fc0b51f498",
+       "spanID": "a6f3910764a094d8"
+      }
+     ],
+     "startTime": 1796883840853755,
+     "duration": 6244,
+     "tags": [
+      {
+       "key": "batch.size",
+       "type": "int64",
+       "value": 1
+      },
+      {
+       "key": "gateway.id",
+       "type": "string",
+       "value": "a0e66d86e27f"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "collab"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1",
+     "warnings": null
+    },
+    {
+     "traceID": "392ad72dd101a272966712fc0b51f498",
+     "spanID": "eb1d54912af28e1a",
+     "operationName": "gateway.fanout",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "392ad72dd101a272966712fc0b51f498",
+       "spanID": "6f16a9dfcccfacdb"
+      }
+     ],
+     "startTime": 1796883840855000,
+     "duration": 263,
+     "tags": [
+      {
+       "key": "gateway.id",
+       "type": "string",
+       "value": "0a8583dac2a6"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "collab"
+      },
+      {
+       "key": "recipients",
+       "type": "int64",
+       "value": 1
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p2",
+     "warnings": null
+    },
+    {
+     "traceID": "392ad72dd101a272966712fc0b51f498",
+     "spanID": "6f16a9dfcccfacdb",
+     "operationName": "gateway.redis_receive",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "392ad72dd101a272966712fc0b51f498",
+       "spanID": "4dafc51fea9c8787"
+      }
+     ],
+     "startTime": 1796883840855000,
+     "duration": 881,
+     "tags": [
+      {
+       "key": "bytes",
+       "type": "int64",
+       "value": 29
+      },
+      {
+       "key": "doc",
+       "type": "string",
+       "value": "91e40550-f2d2-43ed-85a8-f35f1a5c3916"
+      },
+      {
+       "key": "gateway.id",
+       "type": "string",
+       "value": "0a8583dac2a6"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "collab"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p2",
+     "warnings": [
+      "clock skew adjustment disabled; not applying calculated delta of -1.140461ms"
+     ]
+    },
+    {
+     "traceID": "392ad72dd101a272966712fc0b51f498",
+     "spanID": "05e79d31f20833f9",
+     "operationName": "client.apply",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "392ad72dd101a272966712fc0b51f498",
+       "spanID": "eb1d54912af28e1a"
+      }
+     ],
+     "startTime": 1796883840857215,
+     "duration": 0,
+     "tags": [
+      {
+       "key": "doc",
+       "type": "string",
+       "value": "91e40550-f2d2-43ed-85a8-f35f1a5c3916"
+      },
+      {
+       "key": "gateway.id",
+       "type": "string",
+       "value": "0a8583dac2a6"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "collab"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p3",
+     "warnings": [
+      "Negative duration detected, sanitizing end timestamp. Original end timestamp: 2026-12-10 06:24:00.857215332 +0000 UTC, adjusted to: 2026-12-10 06:24:00.857215333 +0000 UTC",
+      "clock skew adjustment disabled; not applying calculated delta of -2.083367ms"
+     ]
+    },
+    {
+     "traceID": "392ad72dd101a272966712fc0b51f498",
+     "spanID": "7ed479e1d170111e",
+     "operationName": "client.edit",
+     "references": [],
+     "startTime": 1796883840846000,
+     "duration": 14313,
+     "tags": [
+      {
+       "key": "doc",
+       "type": "string",
+       "value": "91e40550-f2d2-43ed-85a8-f35f1a5c3916"
+      },
+      {
+       "key": "gateway.id",
+       "type": "string",
+       "value": "a0e66d86e27f"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "collab"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p3",
+     "warnings": null
+    },
+    {
+     "traceID": "392ad72dd101a272966712fc0b51f498",
+     "spanID": "a6f3910764a094d8",
+     "operationName": "gateway.edit",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "392ad72dd101a272966712fc0b51f498",
+       "spanID": "7ed479e1d170111e"
+      }
+     ],
+     "startTime": 1796883840851506,
+     "duration": 1493,
+     "tags": [
+      {
+       "key": "bytes",
+       "type": "int64",
+       "value": 29
+      },
+      {
+       "key": "doc",
+       "type": "string",
+       "value": "91e40550-f2d2-43ed-85a8-f35f1a5c3916"
+      },
+      {
+       "key": "gateway.id",
+       "type": "string",
+       "value": "a0e66d86e27f"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "collab"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1",
+     "warnings": null
+    }
+   ],
+   "processes": {
+    "p1": {
+     "serviceName": "collab-gateway",
+     "tags": [
+      {
+       "key": "service.instance.id",
+       "type": "string",
+       "value": "a0e66d86e27f"
+      }
+     ]
+    },
+    "p2": {
+     "serviceName": "collab-gateway",
+     "tags": [
+      {
+       "key": "service.instance.id",
+       "type": "string",
+       "value": "0a8583dac2a6"
+      }
+     ]
+    },
+    "p3": {
+     "serviceName": "collab-client",
+     "tags": [
+      {
+       "key": "service.instance.id",
+       "type": "string",
+       "value": "trace-one-edit"
+      }
+     ]
+    }
+   },
+   "warnings": null
+  }
+ ],
+ "total": 0,
+ "limit": 0,
+ "offset": 0,
+ "errors": null
+}

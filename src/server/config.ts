@@ -27,6 +27,7 @@ export interface Config {
   rateLimitBurst: number;
   catchupRecheckMs: number;
   pingIntervalMs: number;
+  otlpEndpoint: string; // empty = tracing off
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -57,5 +58,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     rateLimitBurst: int(env.RATE_LIMIT_BURST, 400),
     catchupRecheckMs: int(env.CATCHUP_RECHECK_MS, 2000),
     pingIntervalMs: int(env.PING_INTERVAL_MS, 20_000),
+    otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT ?? "",
   };
 }

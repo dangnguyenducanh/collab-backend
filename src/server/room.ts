@@ -13,6 +13,7 @@ import type { Conn } from "./conn.js";
 import type { Logger } from "./log.js";
 import type { Metrics } from "./metrics.js";
 import type { Persister, Store } from "./store.js";
+import { traceIdOf, type TraceSpan, type Tracing } from "./tracing.js";
 
 export interface RoomDeps {
   cfg: Config;
@@ -21,6 +22,7 @@ export interface RoomDeps {
   persister: Persister;
   metrics: Metrics;
   log: Logger;
+  tracing: Tracing;
   /** false when a compaction of this document is already waiting (the caller keeps its counter and asks again later). */
   scheduleCompaction: (docId: string) => boolean;
   compactNow: (docId: string) => Promise<void>;
@@ -52,6 +54,7 @@ export class Room {
   // Context of the update being applied, read by the doc 'update' handler (applyUpdate is synchronous).
   private curTrace = "";
   private curRecv = 0;
+  private curSpan: TraceSpan | null = null; // span whose children are the fanout and publish spans of this update
   private curPath: "local" | "remote" = "local";
 
   constructor(readonly docId: string, private d: RoomDeps) {
@@ -179,12 +182,20 @@ export class Room {
           if (conn.role !== ROLE_EDITOR) return void conn.close(CLOSE.FORBIDDEN, "read-only");
           const { seq, traceparent, update } = readEdit(dec);
           if (update.length > MAX_UPDATE_BYTES) return void conn.close(CLOSE.PROTOCOL, "too large");
-          this.apply(conn, update, traceparent, tRecv); // throws on a malformed update: then nothing is persisted or acked
+          const sp = this.d.tracing.start("gateway.edit", traceparent, { "gateway.id": this.d.cfg.gatewayId, doc: this.docId, bytes: update.length }, tRecv);
+          try { this.apply(conn, update, traceparent, tRecv, sp); } catch (e) { sp?.end({ error: true }); throw e; } // a malformed update: nothing is persisted or acked
+          sp?.end();
+          const pw = sp && this.d.tracing.start("persist.wait", sp.traceparent, { "gateway.id": this.d.cfg.gatewayId }, nowMs());
           // ALWAYS persist, even if memory already had it (D18): memory may hold it only because another
           // gateway published it and then died before committing. The ACK means "committed in Postgres".
-          this.persist(update, () => {
-            this.d.metrics.ackSeconds.observe((nowMs() - tRecv) / 1000);
+          this.persist(update, (batch) => {
+            const ms = nowMs() - tRecv;
+            this.d.metrics.ackSeconds.observe(ms / 1000);
             conn.sendAck(seq);
+            if (pw) {
+              pw.end({ "batch.size": batch });
+              this.d.log.info({ msg: "traced_edit", doc: this.docId, conn: conn.id, ms: Math.round(ms * 10) / 10, trace_id: traceIdOf(traceparent) });
+            }
           });
           break;
         }
@@ -197,11 +208,12 @@ export class Room {
     }
   }
 
-  private apply(conn: Conn, update: Uint8Array, traceparent: string, tRecv: number) {
+  private apply(conn: Conn, update: Uint8Array, traceparent: string, tRecv: number, span: TraceSpan | null = null) {
     this.curTrace = traceparent;
+    this.curSpan = span;
     this.curRecv = tRecv;
     this.curPath = "local";
-    try { Y.applyUpdate(this.doc, update, conn); } finally { this.curTrace = ""; }
+    try { Y.applyUpdate(this.doc, update, conn); } finally { this.curTrace = ""; this.curSpan = null; }
   }
 
   /** Called when a compaction of this document finished: appends that arrived meanwhile may already be due again. */
@@ -209,12 +221,12 @@ export class Room {
     if (!this.closed && this.sinceCompaction >= this.d.cfg.compactEvery && this.d.scheduleCompaction(this.docId)) this.sinceCompaction = 0;
   }
 
-  private persist(update: Uint8Array, onDurable?: () => void) {
+  private persist(update: Uint8Array, onDurable?: (batchSize: number) => void) {
     // Copy: `update` is a view into the socket's receive buffer.
-    this.d.persister.enqueue(this.docId, update.slice(), () => {
+    this.d.persister.enqueue(this.docId, update.slice(), (batch) => {
       // Count COMMITTED rows: a compaction can only fold what is already in Postgres.
       if (++this.sinceCompaction >= this.d.cfg.compactEvery && this.d.scheduleCompaction(this.docId)) this.sinceCompaction = 0;
-      onDurable?.();
+      onDurable?.(batch);
     });
     this.appended++;
   }
@@ -222,19 +234,27 @@ export class Room {
   // ---- fan-out ---------------------------------------------------------------
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
     if (origin === "load") return; // the room is not serving anyone yet
-    const frame = this.curTrace ? encodeUpdateT(this.curTrace, update) : encodeSyncUpdate(update);
+    // Trace context: with tracing on, recipients get the fanout span as parent; with it off the incoming
+    // traceparent is passed along unchanged, so a gateway without tracing does not break a trace.
+    const gid = this.d.cfg.gatewayId;
+    const recipients = this.conns.size - (this.conns.has(origin as Conn) ? 1 : 0); // the author does not get its own edit back
+    const fan = this.curSpan && recipients > 0 ? this.d.tracing.start("gateway.fanout", this.curSpan.traceparent, { "gateway.id": gid, recipients }) : null;
+    const tp = fan?.traceparent ?? this.curTrace;
+    const frame = tp ? encodeUpdateT(tp, update) : encodeSyncUpdate(update);
     const m = this.d.metrics;
     for (const c of this.conns) {
       if (c === origin) continue; // the author does not get its own edit back
       c.send(frame);
       if (this.curRecv > 0) m.syncLatency.observe({ path: this.curPath }, (nowMs() - this.curRecv) / 1000);
     }
+    fan?.end();
     m.messages.inc({ dir: "out", type: "sync" }, this.conns.size);
     // Updates that came from Redis or from a catch-up are never published again: no loops.
     if (origin !== "redis" && origin !== "catchup") {
+      const pub = this.curSpan && this.d.tracing.start("redis.publish", this.curSpan.traceparent, { "gateway.id": gid, bytes: update.length });
       this.d.bus.publish(this.channel, encodeEnvelope({
-        kind: ENV_UPDATE, origin: this.d.cfg.gatewayId, tRecvMs: this.curRecv, traceparent: this.curTrace, payload: update,
-      }), () => { this.publishFailed = true; });
+        kind: ENV_UPDATE, origin: gid, tRecvMs: this.curRecv, traceparent: pub?.traceparent ?? this.curTrace, payload: update,
+      }), () => { this.publishFailed = true; pub?.end({ error: true }); }, () => pub?.end());
     }
   };
 
@@ -301,7 +321,8 @@ export class Room {
     try {
       if (env.kind === ENV_UPDATE) {
         this.curTrace = env.traceparent; this.curRecv = env.tRecvMs; this.curPath = "remote";
-        try { Y.applyUpdate(this.doc, env.payload, "redis"); } finally { this.curTrace = ""; }
+        this.curSpan = this.d.tracing.start("gateway.redis_receive", env.traceparent, { "gateway.id": this.d.cfg.gatewayId, doc: this.docId, bytes: env.payload.length });
+        try { Y.applyUpdate(this.doc, env.payload, "redis"); } finally { this.curTrace = ""; this.curSpan?.end(); this.curSpan = null; }
       } else if (env.kind === ENV_AWARENESS) {
         applyAwarenessUpdate(this.awareness, env.payload, "redis");
       } else if (env.kind === ENV_RESYNC) {

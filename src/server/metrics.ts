@@ -44,7 +44,9 @@ export function createMetrics() {
   const h = monitorEventLoopDelay({ resolution: 10 });
   h.enable();
   const timer = setInterval(() => {
-    m.loopLag.observe(h.max / 1e9); // max over the last second: the stall a client would feel
+    // Max over the last second: the stall a client would feel. The timer behind the histogram fires every
+    // `resolution` ms, so an idle loop reads 10 ms (measured); subtract it so that idle = 0.
+    m.loopLag.observe(Math.max(0, h.max / 1e9 - 0.010));
     h.reset();
   }, 1000);
   timer.unref();

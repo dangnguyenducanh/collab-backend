@@ -1,0 +1,22 @@
+# One Prometheus, scraping every 2 s. Gateways are found through Docker DNS (type A on the service name),
+# so `docker compose up --scale gateway=N` needs no config change; HAProxy exports its own metrics.
+global:
+  scrape_interval: 2s
+  scrape_timeout: 1500ms
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: gateway
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: [gateway]
+        type: A
+        port: 8080
+        refresh_interval: 2s
+  - job_name: haproxy
+    static_configs:
+      - targets: ["haproxy:8404"]
+  - job_name: prometheus
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9090"]

@@ -12,6 +12,7 @@ import { makeLogger, type Logger } from "./log.js";
 import { createMetrics, type Metrics } from "./metrics.js";
 import { Room } from "./room.js";
 import { Persister, Store } from "./store.js";
+import { Tracing } from "./tracing.js";
 
 const WS_PATH = /^\/ws\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
@@ -24,6 +25,7 @@ export class Gateway {
   readonly store: Store;
   readonly bus: Bus;
   readonly persister: Persister;
+  readonly tracing: Tracing;
   private server: http.Server;
   private wss: WebSocketServer;
   private pingTimer?: NodeJS.Timeout;
@@ -32,9 +34,10 @@ export class Gateway {
   private compactChain: Promise<void> = Promise.resolve();
   private compactPending = new Set<string>();
 
-  private constructor(readonly cfg: Config, logDest?: NodeJS.WritableStream) {
+  private constructor(readonly cfg: Config, logDest?: NodeJS.WritableStream, tracing?: Tracing) {
     this.log = makeLogger(cfg.gatewayId, cfg.logLevel, logDest);
     this.metrics = createMetrics();
+    this.tracing = tracing ?? new Tracing("collab-gateway", cfg.gatewayId, { url: cfg.otlpEndpoint || undefined });
     this.store = new Store(cfg.databaseUrl, { max: cfg.pgPoolMax, queryTimeoutMs: cfg.pgQueryTimeoutMs }, this.log);
     this.bus = new Bus(cfg.redisUrl, this.log);
     this.bus.onState = (up) => this.metrics.redisState.set(up ? 1 : 0);
@@ -71,9 +74,9 @@ export class Gateway {
     this.server.on("upgrade", (req, socket, head) => void this.onUpgrade(req, socket, head));
   }
 
-  static async start(partial: Partial<Config> & { jwtSecret: string }, logDest?: NodeJS.WritableStream): Promise<Gateway> {
+  static async start(partial: Partial<Config> & { jwtSecret: string }, logDest?: NodeJS.WritableStream, tracing?: Tracing): Promise<Gateway> {
     const cfg = { ...loadConfig({ JWT_SECRET: partial.jwtSecret } as NodeJS.ProcessEnv), ...partial };
-    const gw = new Gateway(cfg, logDest);
+    const gw = new Gateway(cfg, logDest, tracing);
     await new Promise<void>((resolve, reject) => {
       gw.server.once("error", reject);
       gw.server.listen(cfg.port, "0.0.0.0", () => resolve());
@@ -170,7 +173,7 @@ export class Gateway {
     let r = this.rooms.get(docId);
     if (!r) {
       r = new Room(docId, {
-        cfg: this.cfg, bus: this.bus, store: this.store, persister: this.persister, metrics: this.metrics, log: this.log,
+        cfg: this.cfg, bus: this.bus, store: this.store, persister: this.persister, metrics: this.metrics, log: this.log, tracing: this.tracing,
         scheduleCompaction: (d) => this.scheduleCompaction(d),
         compactNow: (d) => this.compactNow(d),
         removeRoom: (room) => { if (this.rooms.get(room.docId) === room) this.rooms.delete(room.docId); this.metrics.rooms.set(this.rooms.size); },
@@ -260,6 +263,7 @@ export class Gateway {
     await new Promise<void>((r) => this.server.close(() => r()));
     await this.bus.close();
     await this.store.close().catch(() => {});
+    await this.tracing.shutdown().catch(() => {});
     this.metrics.stop();
   }
 }

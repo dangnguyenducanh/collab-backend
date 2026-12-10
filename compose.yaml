@@ -10,6 +10,7 @@ x-gateway-env: &gateway-env
   AUTH_DEV_LOGIN: "1"          # lab shortcut: anyone may mint a token (README, limits)
   WEB_DIR: /app/web/dist
   LOG_LEVEL: ${LOG_LEVEL:-info}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_ENDPOINT:-}   # set by scripts/up.sh ... obs; empty = tracing off
 
 services:
   gateway:
@@ -83,6 +84,67 @@ services:
       timeout: 2s
       retries: 30
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2d", "--web.enable-lifecycle"]
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:18744:9090"
+    cpuset: "21"
+    mem_limit: 768m
+    memswap_limit: 768m
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["obs"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin-not-exposed}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:18745:3000"
+    cpuset: "21"
+    mem_limit: 384m
+    memswap_limit: 384m
+    depends_on: [prometheus]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    profiles: ["obs"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "2000"
+    ports:
+      - "127.0.0.1:18746:16686"
+      - "127.0.0.1:18748:4318"   # OTLP/HTTP, so the trace tool on the host can export its client spans
+    cpuset: "21"
+    mem_limit: 512m
+    memswap_limit: 512m
+
+  k6:
+    image: grafana/k6:1.4.0
+    profiles: ["load"]
+    entrypoint: ["k6"]
+    command: ["version"]
+    volumes:
+      - ./loadtest:/loadtest:ro
+      - ./results:/results
+    cpuset: "21"
+    mem_limit: 3072m
+    memswap_limit: 3072m
+    depends_on: [haproxy]
+
 volumes:
+  promdata:
+    name: collab-backend-promdata
   pgdata:
     name: collab-backend-pgdata

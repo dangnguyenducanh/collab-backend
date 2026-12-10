@@ -86,9 +86,9 @@ export class Bus {
   }
 
   /** Fire and forget. `onFail` lets the room remember that peers may have missed something. */
-  publish(channel: string, payload: Uint8Array, onFail?: () => void) {
+  publish(channel: string, payload: Uint8Array, onFail?: () => void, onOk?: () => void) {
     this.pub.publish(channel, Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength)).then(
-      () => { this.lastOkMs = Date.now(); },
+      () => { this.lastOkMs = Date.now(); onOk?.(); },
       () => { this.onPublishError?.(); onFail?.(); },
     );
   }
