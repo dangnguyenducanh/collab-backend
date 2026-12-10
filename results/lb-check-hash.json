@@ -1,0 +1,15 @@
+{
+  "mode": "hash",
+  "base": "127.0.0.1:18741",
+  "docs": 10,
+  "connections_per_doc": 20,
+  "every_doc_on_one_gateway": true,
+  "gateways_used": [
+    "2063b6d3b994",
+    "3217a6805ca6",
+    "a91da4efd8ee",
+    "c9e7de9f7a27"
+  ],
+  "gateways_used_count": 4,
+  "pass": true
+}

@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { verify } from "../../scripts/verify.js";
 import type { Gateway } from "../../src/server/gateway.js";
@@ -116,6 +119,29 @@ describe("IT7 compaction", () => {
     await store.close();
     cs.forEach((c) => c.provider.destroy());
     await Promise.all(gws.map((g) => g.stop()));
+  });
+
+  it("deterministic lock test: a compaction cannot run past an uncommitted lower seq (and loses nothing once it commits)", async () => {
+    const store = new Store(dbUrl(), { max: 3, queryTimeoutMs: 10_000 });
+    const docId = randomUUID();
+    const mk = (s: string) => { const d = new Y.Doc(); d.getText("t").insert(0, s); return Y.encodeStateAsUpdate(d); };
+    const [u1, u2] = [mk("first"), mk("second")];
+    const holder = new pg.Client({ connectionString: dbUrl() });
+    await holder.connect();
+    await holder.query("BEGIN");
+    await holder.query("SELECT append_updates($1::uuid[], $2::bytea[], 'x')", [[docId], [Buffer.from(u1)]]); // seq allocated, NOT committed
+    await store.appendBatch([docId], [u2], "y"); // a HIGHER seq commits meanwhile
+    const during = await store.compact(docId); // must wait for the shared lock of the open transaction, then give up (lock_timeout 2 s)
+    expect(during.result).toBe("locked");
+    await holder.query("COMMIT");
+    await holder.end();
+    const after = await store.compact(docId);
+    expect(after).toEqual({ result: "compacted", rows: 2 });
+    const doc = new Y.Doc();
+    const { state, updates } = await store.loadDoc(docId);
+    Y.applyUpdate(doc, state!); updates.forEach((u) => Y.applyUpdate(doc, u));
+    expect(doc.getText("t").toString().length).toBe("first".length + "second".length); // both rows survived
+    await store.close();
   });
 
   it("negative control: deleting one committed log row makes the verifier report exactly that item", async () => {

@@ -1,0 +1,1 @@
+{"mutation":"append_updates without the shared advisory lock","runs":8,"runs_with_lost_acked_update":2,"runs_clean":6,"deterministic_lock_test_under_mutation":"failed","load_avg_1m":"46.22","date":"2026-12-10T04:11:09Z"}

@@ -1,0 +1,11 @@
+{"gateways":[
+{"name":"/collab-backend-gateway-3","cpuset":"19,20","cpu_period":10000,"cpu_quota":4000,"memory":536870912,"memory_swap":536870912}
+,
+{"name":"/collab-backend-gateway-4","cpuset":"19,20","cpu_period":10000,"cpu_quota":4000,"memory":536870912,"memory_swap":536870912}
+,
+{"name":"/collab-backend-gateway-1","cpuset":"19,20","cpu_period":10000,"cpu_quota":4000,"memory":536870912,"memory_swap":536870912}
+,
+{"name":"/collab-backend-gateway-2","cpuset":"19,20","cpu_period":10000,"cpu_quota":4000,"memory":536870912,"memory_swap":536870912}
+],"haproxy_check":
+"rr and hash configs valid"
+}

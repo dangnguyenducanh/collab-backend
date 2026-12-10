@@ -154,6 +154,28 @@ describe("IT3 auth and access", () => {
   });
 });
 
+describe("IT3b limits", () => {
+  it("text frames close with 1003, a flood closes with 4429, a frame over 1 MiB closes with 1009, garbage with 4400", async () => {
+    const docId = await newDoc(gw);
+    const t = await token("anyone");
+    const closeCodeAfter = async (act: (ws: ReturnType<typeof rawWs>) => void) => {
+      const ws = rawWs(gw, docId, t);
+      await new Promise((r) => ws.on("open", r));
+      const closed = new Promise<number>((r) => ws.on("close", (c) => r(c)));
+      act(ws);
+      return closed;
+    };
+    expect(await closeCodeAfter((ws) => ws.send("hello"))).toBe(CLOSE.UNSUPPORTED);
+    expect(await closeCodeAfter((ws) => { for (let i = 0; i < 1000; i++) ws.send(new Uint8Array([9]), { binary: true }); })).toBe(CLOSE.RATE_LIMIT);
+    expect(await closeCodeAfter((ws) => ws.send(encodeEdit(1, "", new Uint8Array(1 << 20 | 1)), { binary: true }))).toBe(1009); // ws maxPayload: refused before my code sees it
+    expect(await closeCodeAfter((ws) => ws.send(encodeEdit(1, "", new Uint8Array([200, 1, 2, 3])), { binary: true }))).toBe(CLOSE.PROTOCOL);
+    // a garbage EDIT must not have been persisted: the document is still empty
+    expect(await gw.store.text(docId)).toBe("");
+    const rows = await gw.store.pool.query("SELECT count(*)::int AS n FROM doc_updates WHERE doc_id = $1", [docId]);
+    expect(rows.rows[0].n).toBe(0);
+  });
+});
+
 describe("IT4 presence", () => {
   it("3 clients see each other's names and cursors within 1 s; leaving removes the entry within 1 s", async () => {
     const docId = await newDoc(gw);

@@ -1,0 +1,11 @@
+{
+  "mode": "rr",
+  "base": "127.0.0.1:18741",
+  "attempts": 20,
+  "different_gateway_attempts": 20,
+  "gateways_seen": [
+    "2063b6d3b994",
+    "3217a6805ca6"
+  ],
+  "pass": true
+}

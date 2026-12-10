@@ -12,5 +12,6 @@ await build({
   outfile: path.join(out, "main.js"),
   bundle: true, minify: true, format: "esm", target: "es2022", platform: "browser", logLevel: "warning",
 });
-await fs.copyFile(path.join(root, "src/web/index.html"), path.join(out, "index.html"));
+// write, not copyFile: copyFile keeps the source mode, and a 0660 file is unreadable for the non-root user in the image
+await fs.writeFile(path.join(out, "index.html"), await fs.readFile(path.join(root, "src/web/index.html")));
 console.log("web/dist built");

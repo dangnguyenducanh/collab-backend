@@ -1,0 +1,149 @@
+# DESIGN
+
+How the backend works and why it is built this way. Written for myself: every section is something I should be able to explain at a whiteboard. It grows with each build step; this version covers the core system and horizontal scaling (step 1). Observability, load-test method, failure results and optimizations are added in later steps.
+
+## 1. The problem and the shape of the answer
+
+Several people type into one document at the same time. Edits must never be lost and every replica must end up with the same text, whatever order messages arrive in.
+
+- **Merge rule: a CRDT (Yjs).** Yjs implements YATA: every character is an item with a unique id `(client, clock)` and a position defined relative to its neighbours at insertion time. Applying a set of updates gives the same document in any order and applying one twice changes nothing (commutative, associative, idempotent). I did not write the merge rule; my job is the system around it: transport, durability, fan-out, scaling.
+- **A gateway is a Node process** holding one `Y.Doc` per active document. It is stateless in the sense that matters: everything it knows can be rebuilt from Postgres.
+- **Postgres is the only source of truth**: an append-only log of updates plus one merged snapshot per document.
+- **Redis is a fan-out bus only.** It is allowed to lose messages; Postgres is how a gateway repairs that.
+
+```mermaid
+flowchart LR
+  C1[client A] & C2[client B] -->|WebSocket| LB[HAProxy]
+  LB --> G1[gateway 1] & G2[gateway 2]
+  G1 <-->|pub/sub per document| R[(Redis)]
+  G2 <--> R
+  G1 & G2 -->|group commit, load, compaction| P[(Postgres)]
+```
+
+## 2. Code map
+
+| File | Role |
+|------|------|
+| `src/protocol.ts` | Frame types, encoders/decoders, close codes, Redis envelope. Shared by server, client and tests. |
+| `src/server/gateway.ts` | HTTP server, WebSocket upgrade (auth + access check before the handshake completes), connection lifecycle, ping loop, backpressure, compaction queue, shutdown. |
+| `src/server/room.ts` | One document on one gateway: the `Y.Doc`, awareness, local connections, Redis subscription, the write path, catch-up. |
+| `src/server/conn.ts` | One socket: token bucket, slow-consumer limits, ack sending. |
+| `src/server/store.ts` | All SQL. `Store` (load, append, compact, documents and access) and `Persister` (the group-commit queue). |
+| `src/server/bus.ts` | Redis publisher and subscriber with my own resubscribe logic. |
+| `src/server/auth.ts`, `http.ts`, `config.ts`, `log.ts`, `metrics.ts` | JWT, REST + static files, environment, JSON logs, Prometheus registry (one per gateway instance). |
+| `src/client/provider.ts` | The client: pending list, resend after reconnect, jittered backoff. Same file in the browser bundle, the tests and (later) the failure harness. |
+| `src/web/` | CodeMirror 6 page bound to the provider. |
+| `db/schema.sql` | Tables and `append_updates()`. |
+| `scripts/verify.ts` | The "no lost edits" audit. |
+| `loadtest/k6/yjs-lite.js` | Hand-written Yjs update encoder/decoder for k6, pinned to Yjs by a unit test. |
+
+## 3. Wire protocol
+
+WebSocket `ws://host/ws/<docId>`, binary frames, each starting with a varuint message type (lib0 encoding, the same as y-protocols):
+
+| Type | Name | Direction | Meaning |
+|------|------|-----------|---------|
+| 0 | SYNC | both | y-protocols sync: step1 = my state vector, step2 = the updates you miss, update = one update |
+| 1 | AWARENESS | both | presence and cursor states |
+| 2 | ACK | server to client | the EDIT with this `seq` is committed in Postgres |
+| 3 | EDIT | client to server | `seq`, traceparent, update: an update that wants an acknowledgement |
+| 4 | HELLO | server to client | gateway id, role, server time; always the first frame |
+| 5 | UPDATE_T | server to client | an update that carries a trace context (step 2) |
+
+Types 0 and 1 are compatible with y-websocket framing; unknown types are ignored, so old clients keep working. The token travels as `Authorization: Bearer` (Node, k6) or `?token=` (browsers cannot set headers); the gateway never logs the query string. A viewer may send step1 and awareness only; anything else closes the socket with 4403. A client that is a viewer never sends step2, for that reason.
+
+Close codes I use: 1001 shutdown, 1013 try again (Postgres unavailable while loading a room, or a consumer too slow), 4400 protocol error, 4401 token expired, 4403 forbidden, 4404 document not found, 4429 rate limit.
+
+## 4. The write path and what "acknowledged" means
+
+An EDIT `(seq, update)` from connection C in room R:
+
+1. Check role and size; token bucket (200 messages/s, burst 400).
+2. `Y.applyUpdate(R.doc, update, C)`. Applying throws on a malformed update; then nothing is persisted or acknowledged and the socket closes with 4400. The Yjs `update` event fires, and my handler (a) sends the update to every other local socket and (b) publishes it to Redis.
+3. **Always** enqueue `(docId, update)` for Postgres, even if the in-memory document already contained it.
+4. When the batch containing it has committed, send `ACK seq` to C.
+
+**ACK means committed in Postgres, nothing weaker.** The client keeps every update until it sees the ACK and resends all unacknowledged updates (merged into one) after every reconnect. Because Yjs updates are idempotent, at-least-once delivery has exactly-once effect. That is the whole argument for why a gateway that dies cannot lose an acknowledged edit:
+
+- dies before commit: the client has no ACK, resends to another gateway;
+- dies after commit, before the ACK is sent: the resend creates a duplicate row, which is harmless and removed by compaction.
+
+**Broadcast does not wait for the commit** (the peer sees the edit in about a millisecond; durability is a separate, slightly later event). This is safe for the same reason: the sender keeps the update until the ACK. Integration test IT5 proves both halves: while the test holds an exclusive advisory lock on the document key, the peer receives the edit within 100 ms but the ACK does not come for 600 ms; after the lock is released the ACK arrives and the row is in `doc_updates`.
+
+**Why every EDIT is persisted even when memory already has it.** Memory may hold the update only because another gateway published it over Redis and then crashed before committing it. If I skipped the write because "it is already applied", I could acknowledge an edit that exists nowhere durable. The cost is duplicate rows, nothing else.
+
+SYNC step2/update frames (a client's catch-up on connect) are applied, broadcast and persisted but never acknowledged. An empty step2 (2 bytes, the normal case on connect) is not written.
+
+## 5. Group commit
+
+One flush loop, one batch in flight. It takes up to 256 entries or 2 MiB and calls `SELECT append_updates(uuid[], bytea[], text)`, one round trip, one implicit transaction. Whatever arrives during the round trip becomes the next batch, so batching grows with load without any timer. Acks leave in order because batches are strictly sequential.
+
+- A failed attempt (error, 5 s query timeout, connection refused) keeps the same prefix in the queue and retries with jittered exponential backoff 100 ms to 2 s. Retries are at-least-once, which is fine (duplicates).
+- Backpressure: above 20,000 queued updates or 64 MiB the gateway stops reading from all sockets until the queue is below half. TCP backpressure then makes the clients' pending lists grow, memory on the gateway stays bounded.
+- `pg` serialises an array of `Buffer` as a `bytea[]`; a plain `Uint8Array` would be stringified, so the store converts explicitly (test IT0 round-trips awkward bytes).
+
+On this host one commit takes p50 4.6 ms, p99 16.7 ms (`results/pg-commit-latency.json`, load average 37), so Postgres keeps a real named volume with `fsync on`; no tmpfs shortcut.
+
+## 6. Rooms: lifecycle and loading
+
+First connection for a document creates the room: (1) subscribe to the Redis channel first and buffer incoming envelopes, (2) load snapshot + log tail from Postgres, (3) apply the buffered envelopes, mark ready. Subscribing before reading closes the gap in which an update could be published and missed. Frames from sockets that arrive during loading are queued and processed in order afterwards. The last connection leaving starts a 30 s idle timer; on expiry the room compacts (if this gateway appended anything), unsubscribes and frees the `Y.Doc`. If Postgres fails during load, the room is discarded and its sockets close with 1013.
+
+**Reading must be one statement.** Snapshot and log tail come from a single `SELECT ... UNION ALL ...`. One statement sees one MVCC snapshot; two separate reads could straddle a compaction commit and silently miss the rows that moved into the snapshot in between.
+
+A connection is told the server's state vector (step1) after the room is ready and gets the current awareness states; the client answers with step2.
+
+## 7. Fan-out across gateways
+
+- Each update is published once on `collab:doc:<id>` with an envelope `(kind, origin gateway, receive time, traceparent, payload)`. A gateway ignores envelopes with its own id. Updates that came from Redis or from a catch-up are never published again (no loops).
+- Yjs buffers updates whose dependencies have not arrived (pending structs), so reordering between publishers is safe.
+- The publisher connection has no offline queue: during a Redis outage `PUBLISH` fails immediately, is counted, and never delays an acknowledgement (acks depend on Postgres only).
+
+**Repairing what Redis loses.** Pub/sub is at-most-once. I handle three situations, all by reading Postgres:
+
+1. *Subscriber reconnect.* On every `ready` after the first, the bus re-subscribes to all channels (its own bookkeeping, not ioredis auto-resubscribe) and only then each open room runs `catchUp()`: read snapshot + log, apply with origin `catchup` (broadcast to local sockets, not republished). A second catch-up runs 2 s later (`CATCHUP_RECHECK_MS`): an update that was published into the gap and lost, but committed only after the first read, would otherwise stay missing. Its commit latency (milliseconds) is far below the delay unless Postgres stalls; that residual risk is stated in the README limits.
+2. *Publisher outage.* When a publish fails the room remembers it. When the publisher is connected again the room waits until everything it has queued is committed (`Persister.whenFlushed`) and then publishes a RESYNC envelope; peers answer with a catch-up. The wait matters: a peer reading Postgres before the commit would miss exactly the updates it needs.
+3. *New room on a gateway.* Awareness (who is online, cursors) is never stored, so a freshly opened room publishes a PRESENCE_REQ and the gateways that hold sockets answer with the awareness states of their local clients.
+
+Integration test IT8 restarts the Redis container during editing on two gateways: every client converges and the verifier finds 0 missing acknowledged updates. Before I added the delayed second catch-up and RESYNC, IT8 failed about one run in four, which is how I found the gap described in point 1.
+
+## 8. Compaction
+
+A room asks for a compaction after every 500 **committed** rows (counting committed rows, not queued ones: a compaction can only fold what is already in Postgres) and when it closes. One compaction at a time per gateway; a request for a document that already has one waiting is refused and re-asked when the running one finishes.
+
+```
+BEGIN; SET LOCAL lock_timeout = '2s';
+SELECT pg_advisory_xact_lock(hashtextextended(doc, 0));        -- exclusive
+read snapshot + rows with seq > upto_seq
+merged = Y.mergeUpdates([snapshot, ...rows])
+UPSERT snapshot(upto_seq = max(rows.seq), state = merged); DELETE rows with seq <= max; COMMIT;
+```
+
+**Why the advisory locks.** `seq` is allocated at INSERT, before commit. Transaction A can hold seq 10 uncommitted while B commits 11. A compactor that read max(seq) = 11 and deleted `seq <= 11` would erase A's row when A commits. Appenders therefore take the **shared** lock on the document key before they allocate any seq (inside `append_updates`) and hold it until commit; the compactor takes the **exclusive** lock, so it never runs while a lower seq is uncommitted, and any later appender allocates a higher seq. A lock timeout only postpones the compaction. Keys are taken in sorted order so two appenders cannot deadlock. The price: appends to that document wait while a compaction runs.
+
+I checked that the test can see this bug. `scripts/mutation-nolock.sh` replaces `append_updates` by a version without the lock and runs the 5,000-append / 4-gateway test repeatedly; see `results/mutation-nolock.json` and PROGRESS.md for how often the verifier then reports a lost acknowledged update.
+
+`Y.mergeUpdates` needs no `Y.Doc`. A unit test merges random histories in random order, in random groupings and in two stages with holes that later fill, and the document is always identical.
+
+## 9. Presence
+
+One `Awareness` per room with no local state. A client's awareness update is applied with the connection as origin, sent to the other local sockets and published (kind awareness). The ids a connection announced are remembered; when the socket closes they are removed and the removal is broadcast and published. After a gateway crash, peers on other gateways drop the ghost after 30 s (the y-protocols timeout; clients refresh every 15 s). Awareness frames are dropped, not queued, for a socket whose send buffer is above 256 KiB; above 4 MiB the socket is closed (1013) and the client resyncs.
+
+## 10. Auth and access
+
+JWT HS256 (`jose`), checked at the upgrade: signature, issuer, audience, expiry. A timer closes the socket with 4401 at `exp`; the provider asks its token callback for a new token and reconnects. Failures answer 401/403/404 on the HTTP handshake; the detailed reason goes to the log, not to the client. Document access: the owner and members have their role, otherwise the document's `linkAccess` level (`none`, `view`, `edit`), otherwise 403. `POST /auth/dev-token` exists only with `AUTH_DEV_LOGIN=1`: it is a lab shortcut (anyone can mint a token), not a login system.
+
+## 11. Client provider
+
+Local edits (`doc.on('update')` with origin not the provider) get a `seq` and go into `pending`. After every connect: HELLO, then my step1, my awareness, and **all pending updates merged into one EDIT**. ACK removes an entry and fires `acked(seq, update)`. Reconnect delay is `random(0, min(5 s, 100 ms * 2^n))` (full jitter), so clients of a dead gateway do not return in the same millisecond. 4403 and 4404 stop the provider.
+
+## 12. Deployment (compose project `collab-backend`)
+
+HAProxy 3.0 in front of N gateway containers (`docker compose up --scale gateway=N`), no Kubernetes on this host. HAProxy resolves the `gateway` service name through Docker DNS (`server-template`), checks `/healthz` every second, and `on-marked-down shutdown-sessions` drops the sockets of a dead node so clients reconnect at once. The health check is liveness only: if it followed Postgres, a Postgres outage would evict every client. `LB_MODE=hash` swaps in `balance uri` + `hash-type consistent`, which hashes the path only, so all editors of a document land on one gateway. Each gateway is capped at 0.4 vCPU (10 ms CFS period) on cores 19-20 so that 1, 2 and 4 nodes mean something on three shared cores; the cap is the knob `GW_CPU_QUOTA_US`. Everything is single-host.
+
+## 13. Things I know are not perfect
+
+- The dev login is not authentication in any real sense.
+- Compaction takes an exclusive lock per document; a very large document makes appends to it wait for the merge.
+- The second catch-up after a Redis reconnect is a time bound, not a proof. It fails only if a commit takes longer than `CATCHUP_RECHECK_MS` after a lost publish.
+- Presence after a gateway crash lingers up to 30 s.
+- No TLS; the gateway is meant to sit behind something that terminates it.
