@@ -44,6 +44,17 @@ What the numbers say (every figure above and below is from `results/capacity.csv
 - Run-to-run: the sustained value is identical in all three runs for 5 of the 6 sets; ladder B at 4 gateways gave 800, 600, 600 (loads at the start 33, 38 and 73; the 73 run, `e2-g4-B-r3`, was not repeated because it is below 2x the median start load of its set, 38). Host load average at the start of the 18 runs was 26 to 73.
 - Gateway memory (mean over a step) stayed between 43 and 124 MiB (limit 512 MiB), so memory is not a constraint at these loads.
 
+## E1 re-check after the room-open fix (2026-12-10, 6 runs, config `baseline-fixed`)
+
+The failure tests (DESIGN.md section 16) found that a room opened on a gateway while other gateways were editing the same document could be born without a few in-flight updates and then stay deaf to everything built on them. The k6 ladders open rooms in exactly that way (new editors join documents that other gateways already serve), and the k6 editors have a per-editor update chain, so an editor whose update was missed in a new room was silently not delivered to that gateway's clients from then on. That could make the E1 and E2 baseline capacity too high (less delivered work). To see whether it did, I re-ran ladder A with the fixed gateway for 2 and 4 gateways, 3 repetitions each, same ladders and settings as E1 (`scripts/e1-recheck.sh`, entries `e1f-*` below; the summary regenerates with `scripts/capacity_summary.py --config baseline-fixed --prefix e1f --out results/capacity_recheck_summary.md`).
+
+| ladder | gateways | sustained editors per run (load average at start) | median [min-max] | E1 baseline (old gateway, load 26-36) |
+|---|---|---|---|---|
+| A | 2 | 500 (43), 400 (65), 400 (83) | 400 [400-500] | 500 [500-500] |
+| A | 4 | 600 (48), 500 (48), 400 (74) | 500 [400-600] | 500 [500-500] |
+
+Reading: the numbers do not show that the old gateway inflated the baseline. The new runs were made at a host load average of 43 to 83 against 26 to 36 for the old ones, and within the new set the sustained value falls as the load average at the start rises (two gateways: 500, 400, 400 at load 43, 65, 83), which is what a noisy shared host does. I cannot separate a load effect from a code effect with these 6 runs, and I did not repeat the old code at today's load. What I can say: one 4-gateway run reached 600 (old runs: 500) while the 2-gateway runs reached no more than 500, 2 to 4 gateways still does not scale 1.3x per doubling in the median (500 to 500 old, 400 to 500 new), and the acknowledged-edit audit shows 0 missing in all six runs. The headline runs of step 4 use the fixed gateway anyway.
+
 ### d1-smoke (valid)
 - ladder A, 2 gateway(s), LB rr, config `baseline`, rep 1; 2026-12-10T06:22:04Z; git 57aeecc; k6 1.4.0
 - k6: 1 steps x 20 editors, 70 s per step (ramp 10 s), 4 documents, 20 editors per VU, 2 Hz open loop, latency sample 1/1
@@ -542,3 +553,124 @@ What the numbers say (every figure above and below is from `results/capacity.csv
 | 5 | 1200 | 224 / 635 / 844 | 65940 | 386 / 2082 | 100.00 % | 86 | 19 | 78 | 2.73 | 13408 | 446 | no: CPU-oversubscribed (2.73 cores > 2.7) |
 | 6 | 1400 | 381 / 853 / 1130 | 73359 | 1386 / 10020 | 100.00 % | 90 | 18 | 85 | 2.85 | 15155 | 733 | no: CPU-oversubscribed (2.85 cores > 2.7) |
 | 7 | 1600 | 630 / 1243 / 1715 | 76089 | 7656 / 15280 | 94.93 % | 91 | 15 | 92 | 2.91 | 15746 | 998 | no: k6 CPU 92 % of its core (> 85 %); CPU-oversubscribed (2.91 cores > 2.7); ack ratio 94.93 % (< 99.9 %) |
+
+### e1f-g2-A-r1 (valid)
+- ladder A, 2 gateway(s), LB rr, config `baseline-fixed`, rep 1; 2026-12-10T13:20:39Z; git ec5a247; k6 1.4.0
+- k6: 8 steps x 100 editors, 45 s per step (ramp 10 s), 50 documents, 20 editors per VU, 2 Hz open loop, latency sample 1/4
+- caps: gateway 4000/10000 us CFS (0.4 vCPU), 512 MiB, cpuset 19,20; k6 cpuset 21; gateway flags: none (baseline)
+- host load average (1 min) at start / end: 42.68 / 50.06
+- audit: 50 documents, 800 editors' acknowledged prefixes checked, **0 missing**
+- result: knee at 600 editors (p99 256 ms); sustained editors (p99 <= 200 ms, valid): 500
+- files: `results/runs/e1f-g2-A-r1.json` (raw files are gitignored: `results/raw/e1f-g2-A-r1/`)
+
+| step | editors | sync p50 / p95 / p99 ms | samples | ack p50 / p99 ms | ack ratio | gw CPU % of quota | gw throttled % | k6 CPU % | total cores | msgs in+out /s | loop lag p99 ms | valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 100 | 1 / 5 / 15 | 1502 | 9 / 114 | 100.00 % | 28 | 7 | 8 | 0.43 | 598 | 72 | no: only 1502 latency samples (< 5000) |
+| 1 | 200 | 1 / 8 / 26 | 8992 | 17 / 99 | 100.00 % | 37 | 8 | 16 | 0.65 | 1997 | 47 | yes |
+| 2 | 300 | 1 / 28 / 67 | 22487 | 41 / 188 | 100.00 % | 49 | 13 | 28 | 0.90 | 4196 | 208 | yes |
+| 3 | 400 | 2 / 41 / 86 | 41876 | 51 / 363 | 100.00 % | 59 | 17 | 43 | 1.22 | 7173 | 166 | yes |
+| 4 | 500 | 14 / 108 / 180 | 67087 | 67 / 652 | 100.00 % | 76 | 25 | 60 | 1.65 | 10943 | 236 | yes |
+| 5 | 600 | 52 / 195 / 256 | 98695 | 104 / 611 | 100.00 % | 89 | 33 | 74 | 2.02 | 15519 | 245 | yes |
+| 6 | 700 | 261 / 535 / 680 | 133472 | 10239 / 30618 | 100.00 % | 100 | 51 | 88 | 2.32 | 20714 | 490 | no: k6 CPU 88 % of its core (> 85 %) |
+| 7 | 800 | 3149 / 10179 / 13212 | 133851 | 23429 / 26705 | 25.02 % | 90 | 43 | 84 | 2.02 | 18927 | 1000 | no: gateways report 400 connections (< 800); ack ratio 25.02 % (< 99.9 %) |
+
+### e1f-g4-A-r1 (valid)
+- ladder A, 4 gateway(s), LB rr, config `baseline-fixed`, rep 1; 2026-12-10T13:27:17Z; git ec5a247; k6 1.4.0
+- k6: 8 steps x 100 editors, 45 s per step (ramp 10 s), 50 documents, 20 editors per VU, 2 Hz open loop, latency sample 1/4
+- caps: gateway 4000/10000 us CFS (0.4 vCPU), 512 MiB, cpuset 19,20; k6 cpuset 21; gateway flags: none (baseline)
+- host load average (1 min) at start / end: 48.33 / 49.57
+- audit: 50 documents, 800 editors' acknowledged prefixes checked, **0 missing**
+- result: knee at 700 editors (p99 376 ms); sustained editors (p99 <= 200 ms, valid): 600
+- files: `results/runs/e1f-g4-A-r1.json` (raw files are gitignored: `results/raw/e1f-g4-A-r1/`)
+
+| step | editors | sync p50 / p95 / p99 ms | samples | ack p50 / p99 ms | ack ratio | gw CPU % of quota | gw throttled % | k6 CPU % | total cores | msgs in+out /s | loop lag p99 ms | valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 100 | 1 / 5 / 14 | 1497 | 19 / 164 | 100.00 % | 21 | 5 | 8 | 0.55 | 598 | 41 | no: only 1497 latency samples (< 5000) |
+| 1 | 200 | 1 / 6 / 16 | 9011 | 24 / 137 | 100.00 % | 28 | 6 | 17 | 0.82 | 2006 | 45 | yes |
+| 2 | 300 | 2 / 17 / 52 | 22509 | 34 / 174 | 100.00 % | 39 | 8 | 29 | 1.19 | 4207 | 166 | yes |
+| 3 | 400 | 3 / 45 / 108 | 42088 | 49 / 324 | 100.00 % | 49 | 11 | 46 | 1.60 | 7210 | 248 | yes |
+| 4 | 500 | 8 / 65 / 103 | 67397 | 41 / 190 | 100.00 % | 58 | 13 | 61 | 2.03 | 10959 | 100 | yes |
+| 5 | 600 | 31 / 130 / 192 | 98369 | 54 / 270 | 100.00 % | 70 | 16 | 76 | 2.52 | 15540 | 194 | yes |
+| 6 | 700 | 87 / 264 / 376 | 134115 | 138 / 535 | 100.00 % | 79 | 14 | 88 | 2.84 | 20709 | 240 | no: k6 CPU 88 % of its core (> 85 %); CPU-oversubscribed (2.84 cores > 2.7) |
+| 7 | 800 | 318 / 882 / 1169 | 174380 | 1086 / 3591 | 100.00 % | 84 | 9 | 90 | 2.92 | 26314 | 733 | no: k6 CPU 90 % of its core (> 85 %); CPU-oversubscribed (2.92 cores > 2.7) |
+
+### e1f-g4-A-r2 (valid)
+- ladder A, 4 gateway(s), LB rr, config `baseline-fixed`, rep 2; 2026-12-10T13:33:35Z; git ec5a247; k6 1.4.0
+- k6: 8 steps x 100 editors, 45 s per step (ramp 10 s), 50 documents, 20 editors per VU, 2 Hz open loop, latency sample 1/4
+- caps: gateway 4000/10000 us CFS (0.4 vCPU), 512 MiB, cpuset 19,20; k6 cpuset 21; gateway flags: none (baseline)
+- host load average (1 min) at start / end: 47.79 / 70.47
+- audit: 50 documents, 800 editors' acknowledged prefixes checked, **0 missing**
+- result: knee at 600 editors (p99 223 ms); sustained editors (p99 <= 200 ms, valid): 500
+- files: `results/runs/e1f-g4-A-r2.json` (raw files are gitignored: `results/raw/e1f-g4-A-r2/`)
+
+| step | editors | sync p50 / p95 / p99 ms | samples | ack p50 / p99 ms | ack ratio | gw CPU % of quota | gw throttled % | k6 CPU % | total cores | msgs in+out /s | loop lag p99 ms | valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 100 | 2 / 7 / 18 | 1491 | 29 / 186 | 100.00 % | 22 | 5 | 8 | 0.56 | 597 | 46 | no: only 1491 latency samples (< 5000) |
+| 1 | 200 | 2 / 8 / 25 | 9009 | 39 / 178 | 100.00 % | 29 | 7 | 18 | 0.85 | 2003 | 50 | yes |
+| 2 | 300 | 2 / 22 / 52 | 22505 | 29 / 138 | 100.00 % | 42 | 10 | 31 | 1.29 | 4200 | 167 | yes |
+| 3 | 400 | 3 / 52 / 160 | 41940 | 40 / 317 | 100.00 % | 48 | 12 | 44 | 1.58 | 7197 | 248 | yes |
+| 4 | 500 | 11 / 75 / 118 | 67605 | 35 / 274 | 100.00 % | 59 | 13 | 61 | 2.07 | 11003 | 100 | yes |
+| 5 | 600 | 38 / 155 / 223 | 97926 | 59 / 367 | 100.00 % | 69 | 15 | 76 | 2.50 | 15465 | 229 | yes |
+| 6 | 700 | 146 / 402 / 579 | 132883 | 195 / 837 | 100.00 % | 80 | 12 | 85 | 2.83 | 20537 | 245 | no: CPU-oversubscribed (2.83 cores > 2.7) |
+| 7 | 800 | 427 / 1452 / 2132 | 170423 | 1623 / 3868 | 100.00 % | 86 | 9 | 90 | 2.96 | 25967 | 735 | no: k6 CPU 90 % of its core (> 85 %); CPU-oversubscribed (2.96 cores > 2.7) |
+
+### e1f-g2-A-r2 (valid)
+- ladder A, 2 gateway(s), LB rr, config `baseline-fixed`, rep 2; 2026-12-10T13:40:04Z; git ec5a247; k6 1.4.0
+- k6: 8 steps x 100 editors, 45 s per step (ramp 10 s), 50 documents, 20 editors per VU, 2 Hz open loop, latency sample 1/4
+- caps: gateway 4000/10000 us CFS (0.4 vCPU), 512 MiB, cpuset 19,20; k6 cpuset 21; gateway flags: none (baseline)
+- host load average (1 min) at start / end: 64.73 / 86.23
+- audit: 50 documents, 800 editors' acknowledged prefixes checked, **0 missing**
+- result: knee at 500 editors (p99 259 ms); sustained editors (p99 <= 200 ms, valid): 400
+- note: after the knee only: 31 websocket errors (> 0.1 % of 800 editors); 31 sockets closed before the end (an overloaded gateway was marked down by the load balancer health check; the steps below the knee are unaffected)
+- files: `results/runs/e1f-g2-A-r2.json` (raw files are gitignored: `results/raw/e1f-g2-A-r2/`)
+
+| step | editors | sync p50 / p95 / p99 ms | samples | ack p50 / p99 ms | ack ratio | gw CPU % of quota | gw throttled % | k6 CPU % | total cores | msgs in+out /s | loop lag p99 ms | valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 100 | 1 / 8 / 25 | 1495 | 13 / 169 | 100.00 % | 33 | 8 | 10 | 0.51 | 596 | 86 | no: only 1495 latency samples (< 5000) |
+| 1 | 200 | 1 / 10 / 27 | 8970 | 20 / 215 | 100.00 % | 42 | 8 | 19 | 0.73 | 1991 | 86 | yes |
+| 2 | 300 | 2 / 46 / 98 | 22513 | 18 / 178 | 100.00 % | 58 | 15 | 32 | 1.07 | 4201 | 222 | yes |
+| 3 | 400 | 6 / 73 / 153 | 41841 | 14 / 252 | 100.00 % | 75 | 20 | 49 | 1.51 | 7174 | 166 | yes |
+| 4 | 500 | 34 / 181 / 259 | 66774 | 59 / 485 | 100.00 % | 86 | 25 | 65 | 1.83 | 10927 | 243 | yes |
+| 5 | 600 | 118 / 391 / 515 | 98079 | 228 / 1878 | 100.00 % | 93 | 31 | 76 | 2.07 | 15435 | 466 | yes |
+| 6 | 700 | 460 / 986 / 1284 | 131835 | 27887 / 35987 | 100.00 % | 97 | 36 | 86 | 2.19 | 20472 | 969 | no: k6 CPU 86 % of its core (> 85 %) |
+| 7 | 800 | 7300 / 19700 / 23570 | 144287 | 23139 / 31182 | 11.61 % | 92 | 28 | 85 | 2.01 | 16787 | 1000 | no: gateways report 400 connections (< 800); ack ratio 11.61 % (< 99.9 %) |
+
+### e1f-g2-A-r3 (valid)
+- ladder A, 2 gateway(s), LB rr, config `baseline-fixed`, rep 3; 2026-12-10T13:46:31Z; git ec5a247; k6 1.4.0
+- k6: 8 steps x 100 editors, 45 s per step (ramp 10 s), 50 documents, 20 editors per VU, 2 Hz open loop, latency sample 1/4
+- caps: gateway 4000/10000 us CFS (0.4 vCPU), 512 MiB, cpuset 19,20; k6 cpuset 21; gateway flags: none (baseline)
+- host load average (1 min) at start / end: 82.52 / 84.69
+- audit: 50 documents, 800 editors' acknowledged prefixes checked, **0 missing**
+- result: knee at 500 editors (p99 264 ms); sustained editors (p99 <= 200 ms, valid): 400
+- files: `results/runs/e1f-g2-A-r3.json` (raw files are gitignored: `results/raw/e1f-g2-A-r3/`)
+
+| step | editors | sync p50 / p95 / p99 ms | samples | ack p50 / p99 ms | ack ratio | gw CPU % of quota | gw throttled % | k6 CPU % | total cores | msgs in+out /s | loop lag p99 ms | valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 100 | 1 / 7 / 18 | 1504 | 11 / 56 | 100.00 % | 31 | 7 | 9 | 0.48 | 600 | 47 | no: only 1504 latency samples (< 5000) |
+| 1 | 200 | 2 / 16 / 42 | 9005 | 21 / 159 | 100.00 % | 44 | 8 | 20 | 0.78 | 2000 | 72 | yes |
+| 2 | 300 | 3 / 43 / 96 | 22469 | 32 / 328 | 100.00 % | 57 | 15 | 31 | 1.03 | 4190 | 229 | yes |
+| 3 | 400 | 4 / 58 / 101 | 41786 | 31 / 207 | 100.00 % | 63 | 14 | 45 | 1.31 | 7166 | 209 | yes |
+| 4 | 500 | 29 / 158 / 264 | 67121 | 75 / 604 | 100.00 % | 82 | 23 | 63 | 1.76 | 10983 | 240 | yes |
+| 5 | 600 | 137 / 374 / 505 | 97726 | 336 / 1542 | 100.00 % | 94 | 40 | 76 | 2.09 | 15399 | 473 | yes |
+| 6 | 700 | 705 / 1403 / 1807 | 128605 | 28101 / 36688 | 100.00 % | 97 | 44 | 85 | 2.17 | 19936 | 1000 | no: k6 CPU 85 % of its core (> 85 %) |
+| 7 | 800 | 6775 / 18071 / 21945 | 161892 | 25830 / 32048 | 29.80 % | 94 | 38 | 90 | 2.12 | 15660 | 1000 | no: k6 CPU 90 % of its core (> 85 %); gateways report 400 connections (< 800); ack ratio 29.80 % (< 99.9 %) |
+
+### e1f-g4-A-r3 (valid)
+- ladder A, 4 gateway(s), LB rr, config `baseline-fixed`, rep 3; 2026-12-10T13:53:14Z; git ec5a247; k6 1.4.0
+- k6: 8 steps x 100 editors, 45 s per step (ramp 10 s), 50 documents, 20 editors per VU, 2 Hz open loop, latency sample 1/4
+- caps: gateway 4000/10000 us CFS (0.4 vCPU), 512 MiB, cpuset 19,20; k6 cpuset 21; gateway flags: none (baseline)
+- host load average (1 min) at start / end: 74.02 / 88.58
+- audit: 50 documents, 800 editors' acknowledged prefixes checked, **0 missing**
+- result: knee at 500 editors (p99 218 ms); sustained editors (p99 <= 200 ms, valid): 400
+- files: `results/runs/e1f-g4-A-r3.json` (raw files are gitignored: `results/raw/e1f-g4-A-r3/`)
+
+| step | editors | sync p50 / p95 / p99 ms | samples | ack p50 / p99 ms | ack ratio | gw CPU % of quota | gw throttled % | k6 CPU % | total cores | msgs in+out /s | loop lag p99 ms | valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 100 | 2 / 7 / 22 | 1506 | 13 / 148 | 100.00 % | 24 | 4 | 10 | 0.63 | 602 | 50 | no: only 1506 latency samples (< 5000) |
+| 1 | 200 | 2 / 8 / 21 | 8962 | 12 / 64 | 100.00 % | 32 | 6 | 19 | 0.95 | 1991 | 72 | yes |
+| 2 | 300 | 3 / 25 / 61 | 22487 | 14 / 103 | 100.00 % | 45 | 8 | 32 | 1.38 | 4202 | 194 | yes |
+| 3 | 400 | 7 / 77 / 141 | 41757 | 24 / 244 | 100.00 % | 57 | 11 | 50 | 1.86 | 7159 | 248 | yes |
+| 4 | 500 | 29 / 133 / 218 | 66774 | 49 / 422 | 100.00 % | 68 | 12 | 67 | 2.34 | 10909 | 217 | yes |
+| 5 | 600 | 96 / 378 / 691 | 97114 | 124 / 1107 | 100.00 % | 73 | 11 | 74 | 2.54 | 15307 | 249 | yes |
+| 6 | 700 | 180 / 555 / 968 | 132906 | 262 / 1176 | 100.00 % | 80 | 9 | 82 | 2.78 | 20534 | 250 | no: CPU-oversubscribed (2.78 cores > 2.7) |
+| 7 | 800 | 928 / 2596 / 3846 | 149697 | 7430 / 12837 | 100.00 % | 85 | 10 | 82 | 2.82 | 22786 | 914 | no: CPU-oversubscribed (2.82 cores > 2.7) |
