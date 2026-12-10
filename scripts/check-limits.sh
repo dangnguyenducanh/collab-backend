@@ -14,7 +14,7 @@ ids=$(docker ps -q --filter "label=com.docker.compose.project=collab-backend" --
     docker inspect "$id" --format '{"name":"{{.Name}}","cpuset":"{{.HostConfig.CpusetCpus}}","cpu_period":{{.HostConfig.CpuPeriod}},"cpu_quota":{{.HostConfig.CpuQuota}},"memory":{{.HostConfig.Memory}},"memory_swap":{{.HostConfig.MemorySwap}}}'
   done
   echo '],"haproxy_check":'
-  if docker run --rm -v "$PWD/deploy/haproxy:/cfg:ro" haproxy:3.0-alpine sh -c 'haproxy -c -q -f /cfg/rr.cfg && haproxy -c -q -f /cfg/hash.cfg'; then echo '"rr and hash configs valid"'; else echo '"INVALID"'; fi
+  if docker run --rm --cpuset-cpus 20,21 --memory 128m -v "$PWD/deploy/haproxy:/cfg:ro" haproxy:3.0-alpine sh -c 'haproxy -c -q -f /cfg/rr.cfg && haproxy -c -q -f /cfg/hash.cfg'; then echo '"rr and hash configs valid"'; else echo '"INVALID"'; fi
   echo '}'
 } > "$out"
 cat "$out"

@@ -29,6 +29,9 @@ const SAMPLE_EVERY = Math.max(1, num("LATENCY_SAMPLE_EVERY", 1));
 const AWARENESS = env("AWARENESS", "0") === "1";
 const DRAIN_S = 3; // after the last step: stop sending, wait for the last acks, then close
 
+// One tags object per step, built once: allocating {step: "3"} for every metric sample was a visible share of k6's CPU.
+const TAGS = Array.from({ length: STEPS }, (_, s) => ({ step: String(s) }));
+
 const MAX_EDITORS = STEPS * STEP_EDITORS;
 const VUS = Math.ceil(MAX_EDITORS / EPV);
 const DOCS = LADDER === "B" ? Math.ceil(MAX_EDITORS / E_B) : D_A;
@@ -125,6 +128,13 @@ export default function (data) {
     return off >= (RAMP_S + SETTLE_S) * 1000 ? s : -1;
   };
   const editors = [];
+  let rxPending = 0; // frames received since the last flush (updates_rx is informational: attributed to the step of the flush)
+  const flushRx = () => {
+    const s = inWindow(Date.now());
+    if (rxPending > 0 && s >= 0) updatesRx.add(rxPending, TAGS[s]);
+    rxPending = 0;
+  };
+  const flushTimer = setInterval(flushRx, 1000);
 
   for (let j = 0; j < EPV; j++) {
     const e = vuIndex * EPV + j;
@@ -168,7 +178,7 @@ export default function (data) {
     st.clock += str.length;
     st.ws.send(editFrame(seq, update));
     const s = inWindow(now);
-    if (s >= 0) editsSent.add(1, { step: String(s) });
+    if (s >= 0) editsSent.add(1, TAGS[s]);
   }
 
   function awareness(st) {
@@ -187,21 +197,23 @@ export default function (data) {
       st.sent.delete(seq);
       if (rec.end > st.ackedEnd) st.ackedEnd = rec.end;
       const s = inWindow(rec.t); // attributed to the step in which the edit was SENT
-      if (s >= 0) { editsAcked.add(1, { step: String(s) }); ackLatency.add(Date.now() - rec.t, { step: String(s) }); }
+      if (s >= 0) { editsAcked.add(1, TAGS[s]); ackLatency.add(Date.now() - rec.t, TAGS[s]); }
     } else if (type === 0 && b[1] === 2) { // SYNC / update
-      st.rx++;
+      // Hot path (up to tens of thousands of frames per second in ladder A): count locally, flushed once a second,
+      // and look at the clock and decode only for the sampled frames.
+      rxPending++;
+      if (++st.rx % SAMPLE_EVERY !== 0) return;
       const now = Date.now();
       const s = inWindow(now);
-      if (s >= 0) updatesRx.add(1, { step: String(s) });
-      if (s < 0 || st.rx % SAMPLE_EVERY !== 0) return;
+      if (s < 0) return;
       try {
         const p = { i: 2 };
         const len = rdVu(b, p);
         const tokens = tokensIn(decodeUpdateStrings(b.subarray(p.i, p.i + len)));
-        for (let k = 0; k < tokens.length; k++) syncLatency.add(Math.max(0, now - tokens[k][0]), { step: String(s) });
+        for (let k = 0; k < tokens.length; k++) syncLatency.add(Math.max(0, now - tokens[k][0]), TAGS[s]);
       } catch (err) { decodeErrors.add(1); }
     } else if (type === 4) {
-      editorsConnected.add(1, { step: String(Math.floor(st.e / STEP_EDITORS)) }); // attributed to the step that introduced this editor
+      editorsConnected.add(1, TAGS[Math.floor(st.e / STEP_EDITORS)]); // attributed to the step that introduced this editor
     }
     // everything else (server step1, awareness) is ignored: the editors never ask for the current state, they only listen live
   }
@@ -209,6 +221,7 @@ export default function (data) {
   // The iteration lives until the ladder is over; then stop sending, wait for the last acks, log, close.
   return new Promise((resolve) => {
     setTimeout(() => {
+      clearInterval(flushTimer);
       for (const st of editors) {
         st.closing = true;
         console.log("ACKED " + JSON.stringify({ c: st.client, d: st.doc, n: st.ackedEnd }));
