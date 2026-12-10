@@ -1,0 +1,251 @@
+{
+ "experiment": "E6",
+ "date": "2026-12-10T15:42:37.789Z",
+ "repeats": 5,
+ "git_sha": "15e4222",
+ "gateway": "1 gateway, 0.4 vCPU, 512 MiB, behind HAProxy; client, harness and Postgres on the same host",
+ "method": "L single-token updates (16 characters each) inserted in doc_updates; 'snapshot' = the same rows folded by Store.compact before reading. in-process = Store.loadDoc + Y.applyUpdate; end_to_end = CollabProvider connect() until status synced.",
+ "caveats": [
+  "rows were inserted just before they were read, so Postgres serves them from its buffer cache",
+  "one host, one client; the load average is recorded per length",
+  "milliseconds, median with min-max over the repeats"
+ ],
+ "results": [
+  {
+   "log_rows": 0,
+   "chars": 0,
+   "rows_loaded_log": 0,
+   "rows_loaded_snapshot": 0,
+   "log_bytes": 0,
+   "snapshot_bytes": 0,
+   "log": {
+    "sql_ms": {
+     "median": 1.2,
+     "min": 0.7,
+     "max": 1.4
+    },
+    "apply_ms": {
+     "median": 0.1,
+     "min": 0.1,
+     "max": 0.3
+    },
+    "total_ms": {
+     "median": 1.5,
+     "min": 0.8,
+     "max": 1.6
+    },
+    "end_to_end_ms": {
+     "median": 5.5,
+     "min": 3.9,
+     "max": 23.9
+    }
+   },
+   "snapshot": {
+    "sql_ms": {
+     "median": 1.1,
+     "min": 0.5,
+     "max": 4.3
+    },
+    "apply_ms": {
+     "median": 0.1,
+     "min": 0.1,
+     "max": 0.3
+    },
+    "total_ms": {
+     "median": 1.4,
+     "min": 0.7,
+     "max": 4.4
+    },
+    "end_to_end_ms": {
+     "median": 5.6,
+     "min": 4.3,
+     "max": 6.1
+    }
+   },
+   "compaction_ms": {
+    "median": 3,
+    "min": 1.9,
+    "max": 25.3
+   },
+   "load_average_at_start": 28.41,
+   "load_average_at_end": 28.41
+  },
+  {
+   "log_rows": 1000,
+   "chars": 16000,
+   "rows_loaded_log": 1000,
+   "rows_loaded_snapshot": 0,
+   "log_bytes": 34980,
+   "snapshot_bytes": 24998,
+   "log": {
+    "sql_ms": {
+     "median": 3.3,
+     "min": 1.6,
+     "max": 12.3
+    },
+    "apply_ms": {
+     "median": 8.3,
+     "min": 2.7,
+     "max": 29.8
+    },
+    "total_ms": {
+     "median": 12.7,
+     "min": 4.4,
+     "max": 42.2
+    },
+    "end_to_end_ms": {
+     "median": 28.8,
+     "min": 20,
+     "max": 74
+    }
+   },
+   "snapshot": {
+    "sql_ms": {
+     "median": 1.3,
+     "min": 1,
+     "max": 1.5
+    },
+    "apply_ms": {
+     "median": 0.4,
+     "min": 0.4,
+     "max": 3
+    },
+    "total_ms": {
+     "median": 1.7,
+     "min": 1.4,
+     "max": 4.6
+    },
+    "end_to_end_ms": {
+     "median": 12.7,
+     "min": 6.3,
+     "max": 24.4
+    }
+   },
+   "compaction_ms": {
+    "median": 31.3,
+    "min": 27.8,
+    "max": 47.7
+   },
+   "load_average_at_start": 28.41,
+   "load_average_at_end": 28.41
+  },
+  {
+   "log_rows": 10000,
+   "chars": 160000,
+   "rows_loaded_log": 10000,
+   "rows_loaded_snapshot": 0,
+   "log_bytes": 367931,
+   "snapshot_bytes": 258973,
+   "log": {
+    "sql_ms": {
+     "median": 13.7,
+     "min": 11.7,
+     "max": 25.4
+    },
+    "apply_ms": {
+     "median": 33.3,
+     "min": 31.4,
+     "max": 48.7
+    },
+    "total_ms": {
+     "median": 47,
+     "min": 45,
+     "max": 74.1
+    },
+    "end_to_end_ms": {
+     "median": 136.1,
+     "min": 78.9,
+     "max": 208.6
+    }
+   },
+   "snapshot": {
+    "sql_ms": {
+     "median": 3.6,
+     "min": 2.2,
+     "max": 7.8
+    },
+    "apply_ms": {
+     "median": 2.9,
+     "min": 2.2,
+     "max": 8.2
+    },
+    "total_ms": {
+     "median": 6.5,
+     "min": 4.4,
+     "max": 16
+    },
+    "end_to_end_ms": {
+     "median": 86.6,
+     "min": 31.9,
+     "max": 123
+    }
+   },
+   "compaction_ms": {
+    "median": 851.9,
+    "min": 824.6,
+    "max": 1040.6
+   },
+   "load_average_at_start": 28.41,
+   "load_average_at_end": 28.13
+  },
+  {
+   "log_rows": 50000,
+   "chars": 800000,
+   "rows_loaded_log": 50000,
+   "rows_loaded_snapshot": 0,
+   "log_bytes": 1847931,
+   "snapshot_bytes": 1298974,
+   "log": {
+    "sql_ms": {
+     "median": 85.9,
+     "min": 81.6,
+     "max": 97.4
+    },
+    "apply_ms": {
+     "median": 187,
+     "min": 168,
+     "max": 195.5
+    },
+    "total_ms": {
+     "median": 275.5,
+     "min": 250.5,
+     "max": 292.8
+    },
+    "end_to_end_ms": {
+     "median": 820.6,
+     "min": 657.4,
+     "max": 1021.1
+    }
+   },
+   "snapshot": {
+    "sql_ms": {
+     "median": 18,
+     "min": 10.7,
+     "max": 29.5
+    },
+    "apply_ms": {
+     "median": 46.7,
+     "min": 29.9,
+     "max": 72.9
+    },
+    "total_ms": {
+     "median": 64.7,
+     "min": 40.5,
+     "max": 102.4
+    },
+    "end_to_end_ms": {
+     "median": 433.1,
+     "min": 284.4,
+     "max": 464.7
+    }
+   },
+   "compaction_ms": {
+    "median": 73602.6,
+    "min": 63384,
+    "max": 83254.6
+   },
+   "load_average_at_start": 28.13,
+   "load_average_at_end": 46.23
+  }
+ ]
+}

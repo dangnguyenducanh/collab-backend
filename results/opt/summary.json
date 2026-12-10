@@ -1,0 +1,737 @@
+{
+ "load": "ladder A, 50 documents, 2 gateways at 0.4 vCPU, one 240 s step",
+ "variants": {
+  "baseline": {
+   "runs": [
+    "e4-baseline-r1",
+    "e4-baseline-r2",
+    "e4-baseline-r3"
+   ],
+   "n": 3,
+   "all_valid": true,
+   "missing_total": 0,
+   "load_start": {
+    "median": 52.59,
+    "min": 45.75,
+    "max": 81.46
+   },
+   "invalid_notes": [],
+   "sync_p50": {
+    "median": 4,
+    "min": 2,
+    "max": 8
+   },
+   "sync_p95": {
+    "median": 56,
+    "min": 51,
+    "max": 97
+   },
+   "sync_p99": {
+    "median": 104,
+    "min": 98,
+    "max": 182
+   },
+   "ack_p50": {
+    "median": 23,
+    "min": 20,
+    "max": 25
+   },
+   "ack_p99": {
+    "median": 266,
+    "min": 192,
+    "max": 429
+   },
+   "ack_ratio": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "gw_cpu_pct": {
+    "median": 68,
+    "min": 64,
+    "max": 73
+   },
+   "msgs_out_s": {
+    "median": 6385,
+    "min": 6382,
+    "max": 6401
+   },
+   "msgs_in_s": {
+    "median": 798,
+    "min": 798,
+    "max": 800
+   },
+   "redis_publish_s": {
+    "median": 796,
+    "min": 785,
+    "max": 798
+   },
+   "pg_commits_s": {
+    "median": 176,
+    "min": 170,
+    "max": 194
+   },
+   "payload_bytes_out_s": {
+    "median": 223213,
+    "min": 223083,
+    "max": 224000
+   },
+   "wire_bytes_out_s": {
+    "median": 213930.56,
+    "min": 209933.14,
+    "max": 215671.41
+   },
+   "k6_cpu_pct": {
+    "median": 47,
+    "min": 44,
+    "max": 49
+   },
+   "total_cores": {
+    "median": 1.39,
+    "min": 1.3,
+    "max": 1.47
+   },
+   "server_sync_p99": {
+    "median": 45.8,
+    "min": 44.7,
+    "max": 79.9
+   },
+   "loop_lag_p99": {
+    "median": 202.5,
+    "min": 154.6,
+    "max": 239.9
+   },
+   "verdict": "baseline"
+  },
+  "o1-5": {
+   "runs": [
+    "e4-o1-5-r1",
+    "e4-o1-5-r2",
+    "e4-o1-5-r3"
+   ],
+   "n": 3,
+   "all_valid": true,
+   "missing_total": 0,
+   "load_start": {
+    "median": 50.76,
+    "min": 30.93,
+    "max": 73.29
+   },
+   "invalid_notes": [],
+   "sync_p50": {
+    "median": 12,
+    "min": 11,
+    "max": 16
+   },
+   "sync_p95": {
+    "median": 58,
+    "min": 53,
+    "max": 99
+   },
+   "sync_p99": {
+    "median": 104,
+    "min": 98,
+    "max": 171
+   },
+   "ack_p50": {
+    "median": 21,
+    "min": 19,
+    "max": 22
+   },
+   "ack_p99": {
+    "median": 157,
+    "min": 148,
+    "max": 280
+   },
+   "ack_ratio": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "gw_cpu_pct": {
+    "median": 64,
+    "min": 63,
+    "max": 74
+   },
+   "msgs_out_s": {
+    "median": 5087,
+    "min": 4925,
+    "max": 5106
+   },
+   "msgs_in_s": {
+    "median": 798,
+    "min": 798,
+    "max": 799
+   },
+   "redis_publish_s": {
+    "median": 746,
+    "min": 741,
+    "max": 758
+   },
+   "pg_commits_s": {
+    "median": 196,
+    "min": 165,
+    "max": 213
+   },
+   "payload_bytes_out_s": {
+    "median": 221148,
+    "min": 220023,
+    "max": 221161
+   },
+   "wire_bytes_out_s": {
+    "median": 209837.26,
+    "min": 207722.79,
+    "max": 211420.39
+   },
+   "k6_cpu_pct": {
+    "median": 42,
+    "min": 42,
+    "max": 47
+   },
+   "total_cores": {
+    "median": 1.26,
+    "min": 1.25,
+    "max": 1.44
+   },
+   "server_sync_p99": {
+    "median": 81.8,
+    "min": 77,
+    "max": 103.5
+   },
+   "loop_lag_p99": {
+    "median": 189.3,
+    "min": 96.7,
+    "max": 226.3
+   },
+   "delta_p99_ms": 0,
+   "delta_p99_pct": 0.0,
+   "separated": false,
+   "verdict": "drop: median p99 not better"
+  },
+  "o1-10": {
+   "runs": [
+    "e4-o1-10-r1",
+    "e4-o1-10-r2",
+    "e4-o1-10-r3"
+   ],
+   "n": 3,
+   "all_valid": true,
+   "missing_total": 0,
+   "load_start": {
+    "median": 47.91,
+    "min": 47.14,
+    "max": 73.2
+   },
+   "invalid_notes": [],
+   "sync_p50": {
+    "median": 23,
+    "min": 21,
+    "max": 29
+   },
+   "sync_p95": {
+    "median": 83,
+    "min": 61,
+    "max": 144
+   },
+   "sync_p99": {
+    "median": 146,
+    "min": 103,
+    "max": 235
+   },
+   "ack_p50": {
+    "median": 23,
+    "min": 22,
+    "max": 36
+   },
+   "ack_p99": {
+    "median": 293,
+    "min": 166,
+    "max": 562
+   },
+   "ack_ratio": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "gw_cpu_pct": {
+    "median": 68,
+    "min": 60,
+    "max": 78
+   },
+   "msgs_out_s": {
+    "median": 4750,
+    "min": 4530,
+    "max": 4831
+   },
+   "msgs_in_s": {
+    "median": 798,
+    "min": 797,
+    "max": 799
+   },
+   "redis_publish_s": {
+    "median": 718,
+    "min": 705,
+    "max": 736
+   },
+   "pg_commits_s": {
+    "median": 173,
+    "min": 111,
+    "max": 220
+   },
+   "payload_bytes_out_s": {
+    "median": 219370,
+    "min": 217785,
+    "max": 219529
+   },
+   "wire_bytes_out_s": {
+    "median": 207170.16,
+    "min": 204738.25,
+    "max": 209440.03
+   },
+   "k6_cpu_pct": {
+    "median": 44,
+    "min": 40,
+    "max": 48
+   },
+   "total_cores": {
+    "median": 1.31,
+    "min": 1.19,
+    "max": 1.5
+   },
+   "server_sync_p99": {
+    "median": 98.2,
+    "min": 87.2,
+    "max": 200.4
+   },
+   "loop_lag_p99": {
+    "median": 213.1,
+    "min": 166.6,
+    "max": 235.9
+   },
+   "delta_p99_ms": 42,
+   "delta_p99_pct": 40.4,
+   "separated": false,
+   "verdict": "drop: median p99 not better"
+  },
+  "o1-20": {
+   "runs": [
+    "e4-o1-20-r1",
+    "e4-o1-20-r2",
+    "e4-o1-20-r3"
+   ],
+   "n": 3,
+   "all_valid": true,
+   "missing_total": 0,
+   "load_start": {
+    "median": 55.94,
+    "min": 37.41,
+    "max": 58.16
+   },
+   "invalid_notes": [],
+   "sync_p50": {
+    "median": 40,
+    "min": 39,
+    "max": 42
+   },
+   "sync_p95": {
+    "median": 100,
+    "min": 89,
+    "max": 118
+   },
+   "sync_p99": {
+    "median": 159,
+    "min": 133,
+    "max": 181
+   },
+   "ack_p50": {
+    "median": 34,
+    "min": 26,
+    "max": 36
+   },
+   "ack_p99": {
+    "median": 250,
+    "min": 230,
+    "max": 314
+   },
+   "ack_ratio": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "gw_cpu_pct": {
+    "median": 68,
+    "min": 64,
+    "max": 75
+   },
+   "msgs_out_s": {
+    "median": 4278,
+    "min": 4217,
+    "max": 4326
+   },
+   "msgs_in_s": {
+    "median": 799,
+    "min": 799,
+    "max": 799
+   },
+   "redis_publish_s": {
+    "median": 678,
+    "min": 674,
+    "max": 692
+   },
+   "pg_commits_s": {
+    "median": 112,
+    "min": 103,
+    "max": 238
+   },
+   "payload_bytes_out_s": {
+    "median": 217280,
+    "min": 216925,
+    "max": 217297
+   },
+   "wire_bytes_out_s": {
+    "median": 201271.87,
+    "min": 198007.68,
+    "max": 203581.06
+   },
+   "k6_cpu_pct": {
+    "median": 43,
+    "min": 41,
+    "max": 45
+   },
+   "total_cores": {
+    "median": 1.29,
+    "min": 1.23,
+    "max": 1.42
+   },
+   "server_sync_p99": {
+    "median": 161.8,
+    "min": 105.5,
+    "max": 189
+   },
+   "loop_lag_p99": {
+    "median": 216.7,
+    "min": 154.9,
+    "max": 226.3
+   },
+   "delta_p99_ms": 55,
+   "delta_p99_pct": 52.9,
+   "separated": false,
+   "verdict": "drop: median p99 not better"
+  },
+  "o2": {
+   "runs": [
+    "e4-o2-r1",
+    "e4-o2-r2",
+    "e4-o2-r3"
+   ],
+   "n": 3,
+   "all_valid": true,
+   "missing_total": 0,
+   "load_start": {
+    "median": 58.06,
+    "min": 41.64,
+    "max": 59.86
+   },
+   "invalid_notes": [],
+   "sync_p50": {
+    "median": 7,
+    "min": 7,
+    "max": 7
+   },
+   "sync_p95": {
+    "median": 187,
+    "min": 185,
+    "max": 197
+   },
+   "sync_p99": {
+    "median": 309,
+    "min": 276.9,
+    "max": 319
+   },
+   "ack_p50": {
+    "median": 30,
+    "min": 16,
+    "max": 35
+   },
+   "ack_p99": {
+    "median": 346,
+    "min": 342,
+    "max": 382
+   },
+   "ack_ratio": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "gw_cpu_pct": {
+    "median": 76,
+    "min": 75,
+    "max": 78
+   },
+   "msgs_out_s": {
+    "median": 6384,
+    "min": 6384,
+    "max": 6388
+   },
+   "msgs_in_s": {
+    "median": 798,
+    "min": 798,
+    "max": 798
+   },
+   "redis_publish_s": {
+    "median": 785,
+    "min": 784,
+    "max": 798
+   },
+   "pg_commits_s": {
+    "median": 150,
+    "min": 130,
+    "max": 269
+   },
+   "payload_bytes_out_s": {
+    "median": 223413,
+    "min": 223373,
+    "max": 223454
+   },
+   "wire_bytes_out_s": {
+    "median": 212386.02,
+    "min": 212091.04,
+    "max": 214548.35
+   },
+   "k6_cpu_pct": {
+    "median": 47,
+    "min": 46,
+    "max": 47
+   },
+   "total_cores": {
+    "median": 1.45,
+    "min": 1.42,
+    "max": 1.5
+   },
+   "server_sync_p99": {
+    "median": 46.4,
+    "min": 46,
+    "max": 47.6
+   },
+   "loop_lag_p99": {
+    "median": 194.1,
+    "min": 183.2,
+    "max": 194.3
+   },
+   "delta_p99_ms": 205,
+   "delta_p99_pct": 197.1,
+   "separated": false,
+   "verdict": "drop: median p99 not better; ack p99 346 vs 266 ms (> +20 %)"
+  },
+  "o3": {
+   "runs": [
+    "e4-o3-r1",
+    "e4-o3-r2",
+    "e4-o3-r3"
+   ],
+   "n": 3,
+   "all_valid": true,
+   "missing_total": 0,
+   "load_start": {
+    "median": 49.06,
+    "min": 44.44,
+    "max": 63.42
+   },
+   "invalid_notes": [],
+   "sync_p50": {
+    "median": 3,
+    "min": 2,
+    "max": 3
+   },
+   "sync_p95": {
+    "median": 39,
+    "min": 31,
+    "max": 41
+   },
+   "sync_p99": {
+    "median": 75,
+    "min": 57,
+    "max": 78
+   },
+   "ack_p50": {
+    "median": 25,
+    "min": 12,
+    "max": 29
+   },
+   "ack_p99": {
+    "median": 175,
+    "min": 118,
+    "max": 253
+   },
+   "ack_ratio": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "gw_cpu_pct": {
+    "median": 59,
+    "min": 57,
+    "max": 60
+   },
+   "msgs_out_s": {
+    "median": 6383,
+    "min": 6382,
+    "max": 6394
+   },
+   "msgs_in_s": {
+    "median": 798,
+    "min": 798,
+    "max": 799
+   },
+   "redis_publish_s": {
+    "median": 798,
+    "min": 798,
+    "max": 799
+   },
+   "pg_commits_s": {
+    "median": 158,
+    "min": 133,
+    "max": 300
+   },
+   "payload_bytes_out_s": {
+    "median": 223343,
+    "min": 223148,
+    "max": 223786
+   },
+   "wire_bytes_out_s": {
+    "median": 214028.65,
+    "min": 211384.08,
+    "max": 214919.88
+   },
+   "k6_cpu_pct": {
+    "median": 46,
+    "min": 43,
+    "max": 47
+   },
+   "total_cores": {
+    "median": 1.28,
+    "min": 1.26,
+    "max": 1.31
+   },
+   "server_sync_p99": {
+    "median": 3,
+    "min": 2.2,
+    "max": 3.2
+   },
+   "loop_lag_p99": {
+    "median": 98,
+    "min": 92.5,
+    "max": 154.2
+   },
+   "delta_p99_ms": -29,
+   "delta_p99_pct": -27.9,
+   "separated": true,
+   "verdict": "keep"
+  },
+  "o1o3": {
+   "runs": [
+    "e4-o1o3-r1",
+    "e4-o1o3-r2",
+    "e4-o1o3-r3"
+   ],
+   "n": 3,
+   "all_valid": true,
+   "missing_total": 0,
+   "load_start": {
+    "median": 30.37,
+    "min": 21.88,
+    "max": 37.64
+   },
+   "invalid_notes": [],
+   "sync_p50": {
+    "median": 7,
+    "min": 7,
+    "max": 7
+   },
+   "sync_p95": {
+    "median": 31,
+    "min": 30,
+    "max": 36
+   },
+   "sync_p99": {
+    "median": 60,
+    "min": 56,
+    "max": 68
+   },
+   "ack_p50": {
+    "median": 14,
+    "min": 13,
+    "max": 22
+   },
+   "ack_p99": {
+    "median": 143,
+    "min": 133,
+    "max": 251
+   },
+   "ack_ratio": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "gw_cpu_pct": {
+    "median": 55,
+    "min": 54,
+    "max": 56
+   },
+   "msgs_out_s": {
+    "median": 5186,
+    "min": 5162,
+    "max": 5187
+   },
+   "msgs_in_s": {
+    "median": 800,
+    "min": 799,
+    "max": 800
+   },
+   "redis_publish_s": {
+    "median": 720,
+    "min": 716,
+    "max": 720
+   },
+   "pg_commits_s": {
+    "median": 234,
+    "min": 162,
+    "max": 255
+   },
+   "payload_bytes_out_s": {
+    "median": 221754,
+    "min": 221727,
+    "max": 221778
+   },
+   "wire_bytes_out_s": {
+    "median": 212941.11,
+    "min": 209721.39,
+    "max": 212950.98
+   },
+   "k6_cpu_pct": {
+    "median": 41,
+    "min": 41,
+    "max": 42
+   },
+   "total_cores": {
+    "median": 1.19,
+    "min": 1.16,
+    "max": 1.2
+   },
+   "server_sync_p99": {
+    "median": 33.7,
+    "min": 32.7,
+    "max": 39.5
+   },
+   "loop_lag_p99": {
+    "median": 93.6,
+    "min": 93.1,
+    "max": 94.3
+   },
+   "delta_p99_ms": -44,
+   "delta_p99_pct": -42.3,
+   "separated": true,
+   "verdict": "drop: no gain over o3 beyond the spread (p99 60 [56-68] vs 75 [57-78] ms; its runs also started at a lower host load)"
+  }
+ }
+}

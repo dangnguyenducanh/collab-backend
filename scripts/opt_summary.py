@@ -60,6 +60,11 @@ for v, o in out.items():
     if o["ack_p99"]["median"] > 1.2 * base["ack_p99"]["median"]: reasons.append(f"ack p99 {o['ack_p99']['median']} vs {base['ack_p99']['median']} ms (> +20 %)")
     if o["ack_ratio"]["median"] < base["ack_ratio"]["median"] - 0.001: reasons.append("ack ratio regressed")
     if not o["all_valid"] or o["missing_total"]: reasons.append("invalid run or missing acknowledged items")
+    # A combination is kept only if it also beats its better part (here o3) beyond the run-to-run spread.
+    if v == "o1o3" and "o3" in out and not reasons:
+        part = out["o3"]
+        if not o["sync_p99"]["max"] < part["sync_p99"]["min"]:
+            reasons.append(f"no gain over o3 beyond the spread (p99 {o['sync_p99']['median']} [{o['sync_p99']['min']}-{o['sync_p99']['max']}] vs {part['sync_p99']['median']} [{part['sync_p99']['min']}-{part['sync_p99']['max']}] ms; its runs also started at a lower host load)")
     o["verdict"] = "keep" if not reasons else "drop: " + "; ".join(reasons)
 os.makedirs("results/opt", exist_ok=True)
 json.dump({"load": "ladder A, 50 documents, 2 gateways at 0.4 vCPU, one 240 s step", "variants": out}, open("results/opt/summary.json", "w"), indent=1)

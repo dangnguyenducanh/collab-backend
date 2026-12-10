@@ -1,12 +1,12 @@
 # PROGRESS
 
-Status: step 2 of 4 done (2026-12-10): observability, k6 harness, baseline capacity (M3 + M4). Next: step 3 (failure tests and optimizations).
+Status: step 3 of 4 done (2026-12-10): failure tests, optimizations, compaction experiment, final configuration (M5 + M6). Next: step 4 (headline runs, README, teardown).
 
 ## Steps
 - [x] Spec: SPEC.md, LICENSE, .gitignore, package.json + package-lock.json, deploy/haproxy configs (validated with `haproxy -c`)
 - [x] Step 1: core system and horizontal scaling (M1 + M2)
 - [x] Step 2: observability, k6 harness, baseline capacity (M3 + M4)
-- [ ] Step 3: failure tests and optimizations (M5 + M6)
+- [x] Step 3: failure tests and optimizations (M5 + M6)
 - [ ] Step 4: headline runs, README, teardown (M7)
 
 ## Decisions
@@ -86,3 +86,30 @@ The full table with reasons is SPEC.md section 2 (D1 to D23). The ones that shap
 - `e1-g1-A-r2` was ladder-limited (no step above 200 ms up to 400 editors); the other two runs of that set had their knee at 400.
 - Compaction contention (step 1 note): its effect on p99 was not measured separately in step 2 (no run varies `COMPACT_EVERY`); the baseline runs used the default.
 - Stack state: the compose stack is torn down at the end of this step (`docker compose -p collab-backend down -v`); images are kept as a cache until step 4.
+
+## Step 3 report (2026-12-10)
+
+### What was built
+- Failure harness `scripts/failure/` (run with `scripts/failure/run.ts <scenario> --gateways N --reps 5`; table and plot by `scripts/failure_summary.py` -> `results/failure_summary.md`, `results/failure_timeline.png`): scenarios `gateway-kill`, `redis-restart`, `pg-partition`, `gateway-kill-hash`; the verifier-backed audit, convergence check, quiescence check and unexpected-exit check decide each repetition. DESIGN.md section 16.
+- Optimizations behind flags: O1 `BATCH_MS` (merged frames, one Redis publish per tick, merged log rows, ACK after publish), O2 `WS_COMPRESSION=1`, O3 `LB_MODE=hash`. Tests IT9 (batching), IT10 (room-open gap), IT11 (O2 negotiation).
+- E4 `scripts/e4.sh` + `scripts/opt_summary.py` (`results/opt_summary.md`, `results/opt/summary.json`, `results/opt_p99.png`), E6 `scripts/e6-compaction.ts` (`results/compaction.json`), E1 with hash routing (`MODE=hash PREFIX=e1h CONFIG=hash-routing scripts/e1-recheck.sh`, `results/capacity_hash_summary.md`). DESIGN.md section 17, LOADTEST.md chapters E4, E1 hash, E6, final configuration.
+
+### Results
+- M5 (H1, H2): 5 of 5 repetitions pass in every scenario and gateway count (gateway-kill 2 and 4 gateways, gateway-kill-hash 2 and 4, redis-restart 2, pg-partition 2), about 764,000 acknowledged items, 0 missing, 0 left unacknowledged, no unexpected container exit. Kill: reconnect p50 0.23 s (4 gateways) / 0.84 s (2) with round robin, 1.14 s / 1.72 s with hash; longest ack latency 0.7 to 1.9 s; Postgres cut for 10 s: acks stall 10.4 s, no client closed, persist queue peak about 1,500; Redis restart: late-delivery window about 1.9 s.
+- The 4-gateway kill first failed (2 of 5, then 6 of 6 with diagnosis): not a lost acknowledged edit, but a convergence bug (a room born between a publish and its commit never received that update). Fixed in 345ad5e with a deterministic test (IT10); after the fix 10 of 10 4-gateway kill repetitions pass. Evidence of the failing version stays in `results/failure/before-fix/`.
+- M6 (F1) at 400 editors, 2 gateways, 3 runs each: baseline sync p99 104 ms [98-182]; O1 5/10/20 ms 104 / 146 / 159 ms (dropped); O2 309 ms (dropped, 76 % CPU against 68 %); O3 75 ms [57-78], gateway CPU 59 % (kept); O1 5 ms + O3 60 ms [56-68] (dropped, inside the spread of O3 and a lower host load).
+- E1 with hash routing: 4 gateways 600 sustained editors [500-600] against 400 [400-500] with 2 gateways (1.5x); with round robin on the same day 500 [400-600] against 400 [400-500] (1.25x). Overlapping ranges, so weak evidence. 0 missing in all runs.
+- E6: 50,000-row log loads in 275 ms (server) / 821 ms (client) against 65 / 433 ms from a snapshot; building that snapshot takes 74 s (63 to 83 s), 852 ms for 10,000 rows.
+- F2: `taskset -c 19-21 npm test` on the final code: 13 files, 53 tests, all green, 34 s at load average 33 (`logs/final-test.log`). The final configuration (hash routing, no flags) is the one `gateway-kill-hash-g4.json` measured (5 of 5, 0 missing) after the last source change (345ad5e); no file under `src/` changed after it, so I did not repeat the kill test.
+
+### Decisions (step 3)
+- Final configuration for step 4: `LB_MODE=hash`, `BATCH_MS=0`, no compression, 0.4 vCPU gateways, `COMPACT_EVERY=500`. O1/O2 code stays in the repository behind their flags with tests; their rows are "What didn't work".
+- Decision rule applied literally: O1+O3 is dropped because it is not better than O3 beyond the spread (rule added to `scripts/opt_summary.py`), although its median is lower and its runs started at a lower host load.
+- Fixed offered load for E4: 400 editors on ladder A with 2 gateways, 80 % of the 500 the 2-gateway baseline sustained; one 240 s step per run.
+- Compaction cost beyond 10,000 rows (74 s for 50,000) is recorded as a limit, not fixed; the 500-row trigger keeps logs far below it.
+
+### Problems and notes
+- The load average stayed at 20 to 73 during all runs; every number is a single-host number with k6 on the same host.
+- E1 re-check with the fixed gateway (6 runs) and E1 with hash routing (6 runs) were made at a higher load than E1 (43 to 83 against 26 to 36), so they cannot be compared with the old baseline directly. Step 4 must state that and re-measure 1 gateway for the final configuration (the 1-gateway value so far is 350 [350-400] from the old gateway).
+- The CV bullet: "scaled to K nodes" needs at least 1.3x per doubling. Hash routing gives 1.5x from 2 to 4 gateways but the ranges overlap; 1 to 2 gateways with the final configuration is not yet measured. Failure evidence is solid: 4 gateways, node killed mid-session, 5 of 5 repetitions, 0 missing (about 127,000 acknowledged items per set).
+- Stack state at the end of this step: torn down with `docker compose -p collab-backend down -v`; images stay as a cache until step 4. No background job is left.
