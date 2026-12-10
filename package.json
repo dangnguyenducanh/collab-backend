@@ -10,7 +10,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "build:web": "node scripts/build-web.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.check.json",
     "start": "node dist/server/main.js",
     "migrate": "node dist/server/migrate.js",
     "test": "vitest run",

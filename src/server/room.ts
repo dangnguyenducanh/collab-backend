@@ -1,0 +1,275 @@
+import * as Y from "yjs";
+import {
+  applyAwarenessUpdate, Awareness, encodeAwarenessUpdate, removeAwarenessStates,
+} from "y-protocols/awareness";
+import {
+  channelFor, CLOSE, decodeEnvelope, decoder, encodeAwareness, encodeEnvelope, encodeSyncStep1, encodeSyncStep2,
+  encodeSyncUpdate, encodeUpdateT, ENV_AWARENESS, ENV_UPDATE, MAX_UPDATE_BYTES, MSG_AWARENESS, MSG_EDIT,
+  MSG_SYNC, readBytes, readEdit, readType, readUint, ROLE_EDITOR, SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE, type Envelope,
+} from "../protocol.js";
+import type { Bus } from "./bus.js";
+import type { Config } from "./config.js";
+import type { Conn } from "./conn.js";
+import type { Logger } from "./log.js";
+import type { Metrics } from "./metrics.js";
+import type { Persister, Store } from "./store.js";
+
+export interface RoomDeps {
+  cfg: Config;
+  bus: Bus;
+  store: Store;
+  persister: Persister;
+  metrics: Metrics;
+  log: Logger;
+  scheduleCompaction: (docId: string) => void;
+  compactNow: (docId: string) => Promise<void>;
+  removeRoom: (room: Room) => void;
+  loadFailed: (room: Room, err: Error) => void;
+}
+
+const nowMs = () => performance.timeOrigin + performance.now();
+const MSG_NAMES = ["sync", "awareness", "ack", "edit", "hello", "update_t"];
+
+/**
+ * In-memory Y.Doc of one document on one gateway, plus its local sockets, awareness and the Redis
+ * subscription. Everything here can be rebuilt from Postgres: that is what makes the gateway stateless.
+ */
+export class Room {
+  readonly doc = new Y.Doc();
+  readonly awareness = new Awareness(this.doc);
+  readonly conns = new Set<Conn>();
+  ready = false;
+  closed = false;
+  appended = 0; // rows this gateway appended since the last compaction trigger
+  private sinceCompaction = 0;
+  private buffered: Envelope[] = []; // Redis envelopes that arrive while we are still loading
+  private waiting: Array<() => void> = []; // work queued until the room is loaded
+  private idleTimer?: NodeJS.Timeout;
+  private readonly channel: string;
+  private readonly handler = (m: Buffer) => this.onEnvelope(m);
+  // Context of the update being applied, read by the doc 'update' handler (applyUpdate is synchronous).
+  private curTrace = "";
+  private curRecv = 0;
+  private curPath: "local" | "remote" = "local";
+
+  constructor(readonly docId: string, private d: RoomDeps) {
+    this.channel = channelFor(docId);
+    this.awareness.setLocalState(null); // the server has no presence of its own
+    this.doc.on("update", this.onDocUpdate);
+    this.awareness.on("update", this.onAwarenessUpdate);
+    this.load().catch((e) => d.loadFailed(this, e as Error));
+  }
+
+  // ---- lifecycle ------------------------------------------------------------
+  private async load() {
+    // Subscribe BEFORE reading Postgres: an update published in between is buffered, not missed.
+    await this.d.bus.subscribe(this.channel, this.handler);
+    const { state, updates } = await this.d.store.loadDoc(this.docId);
+    this.applyStored(state, updates, "load");
+    this.ready = true;
+    for (const env of this.buffered.splice(0)) this.applyEnvelope(env);
+    for (const w of this.waiting.splice(0)) w();
+    this.d.log.info({ msg: "room_open", doc: this.docId, rows: updates.length });
+  }
+
+  private applyStored(state: Uint8Array | null, updates: Uint8Array[], origin: string) {
+    this.doc.transact(() => {
+      try { if (state) Y.applyUpdate(this.doc, state, origin); } catch (e) { this.d.log.error({ msg: "load_snapshot_error", doc: this.docId, reason: (e as Error).message }); }
+      for (const u of updates) {
+        try { Y.applyUpdate(this.doc, u, origin); } catch (e) { this.d.log.error({ msg: "load_row_error", doc: this.docId, reason: (e as Error).message }); }
+      }
+    }, origin);
+  }
+
+  /** After a Redis outage messages may have been lost: read Postgres again and apply the difference. */
+  async catchUp() {
+    if (!this.ready || this.closed) return;
+    for (let attempt = 0; attempt < 5 && !this.closed; attempt++) {
+      try {
+        const { state, updates } = await this.d.store.loadDoc(this.docId);
+        this.curRecv = 0; this.curTrace = ""; this.curPath = "remote";
+        this.applyStored(state, updates, "catchup");
+        this.d.metrics.catchups.inc();
+        this.d.log.info({ msg: "catchup", doc: this.docId, rows: updates.length });
+        return;
+      } catch (e) {
+        this.d.log.warn({ msg: "catchup_failed", doc: this.docId, reason: (e as Error).message });
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
+    }
+  }
+
+  join(conn: Conn) {
+    conn.room = this;
+    this.conns.add(conn);
+    clearTimeout(this.idleTimer);
+    this.whenReady(() => {
+      if (conn.closed) return;
+      conn.send(encodeSyncStep1(Y.encodeStateVector(this.doc)));
+      const ids = [...this.awareness.getStates().keys()];
+      if (ids.length) conn.sendDroppable(encodeAwareness(encodeAwarenessUpdate(this.awareness, ids)));
+    });
+  }
+
+  leave(conn: Conn) {
+    if (!this.conns.delete(conn)) return;
+    if (conn.awarenessIds.size) removeAwarenessStates(this.awareness, [...conn.awarenessIds], "disconnect");
+    if (this.conns.size === 0 && !this.closed) {
+      this.idleTimer = setTimeout(() => void this.close(), this.d.cfg.roomIdleMs);
+    }
+  }
+
+  /** Idle close: compact if this gateway appended rows, release memory and the subscription. */
+  async close(opts: { compact?: boolean } = {}) {
+    if (this.closed || this.conns.size) return;
+    this.closed = true;
+    this.d.removeRoom(this); // first, synchronously: a new connection now creates a fresh Room
+    clearTimeout(this.idleTimer);
+    this.d.bus.unsubscribe(this.channel, this.handler);
+    if (this.appended > 0 && opts.compact !== false) {
+      try { await this.d.compactNow(this.docId); } catch { /* logged by the compactor */ }
+    }
+    this.d.log.info({ msg: "room_close", doc: this.docId, appended: this.appended });
+    this.awareness.destroy();
+    this.doc.destroy();
+  }
+
+  /** Hard stop (gateway crash simulation or load failure): no compaction. */
+  destroyNow() {
+    this.closed = true;
+    clearTimeout(this.idleTimer);
+    this.d.bus.unsubscribe(this.channel, this.handler);
+    this.awareness.destroy();
+    this.doc.destroy();
+  }
+
+  private whenReady(fn: () => void) { if (this.ready) fn(); else this.waiting.push(fn); }
+
+  // ---- frames from a local socket ----------------------------------------------
+  onMessage(conn: Conn, bytes: Uint8Array) {
+    if (!this.ready) { this.waiting.push(() => { if (!conn.closed) this.onMessage(conn, bytes); }); return; }
+    const tRecv = nowMs();
+    try {
+      const dec = decoder(bytes);
+      const type = readType(dec);
+      this.d.metrics.messages.inc({ dir: "in", type: MSG_NAMES[type] ?? "unknown" });
+      switch (type) {
+        case MSG_SYNC: {
+          const sub = readUint(dec);
+          if (sub === SYNC_STEP1) {
+            conn.send(encodeSyncStep2(Y.encodeStateAsUpdate(this.doc, readBytes(dec))));
+          } else if (sub === SYNC_STEP2 || sub === SYNC_UPDATE) {
+            if (conn.role !== ROLE_EDITOR) return void conn.close(CLOSE.FORBIDDEN, "read-only");
+            const update = readBytes(dec);
+            if (update.length > MAX_UPDATE_BYTES) return void conn.close(CLOSE.PROTOCOL, "too large");
+            this.apply(conn, update, "", tRecv);
+            // A step2 with nothing in it is the common case on connect; it is 2 bytes and not worth a row.
+            if (update.length > 2) this.persist(update);
+          } else conn.close(CLOSE.PROTOCOL, "sync");
+          break;
+        }
+        case MSG_AWARENESS:
+          applyAwarenessUpdate(this.awareness, readBytes(dec), conn);
+          break;
+        case MSG_EDIT: {
+          if (conn.role !== ROLE_EDITOR) return void conn.close(CLOSE.FORBIDDEN, "read-only");
+          const { seq, traceparent, update } = readEdit(dec);
+          if (update.length > MAX_UPDATE_BYTES) return void conn.close(CLOSE.PROTOCOL, "too large");
+          this.apply(conn, update, traceparent, tRecv); // throws on a malformed update: then nothing is persisted or acked
+          // ALWAYS persist, even if memory already had it (D18): memory may hold it only because another
+          // gateway published it and then died before committing. The ACK means "committed in Postgres".
+          this.persist(update, () => {
+            this.d.metrics.ackSeconds.observe((nowMs() - tRecv) / 1000);
+            conn.sendAck(seq);
+          });
+          break;
+        }
+        default:
+          this.d.metrics.messages.inc({ dir: "in", type: "unknown" });
+      }
+    } catch (e) {
+      this.d.log.warn({ msg: "bad_frame", doc: this.docId, conn: conn.id, reason: (e as Error).message });
+      conn.close(CLOSE.PROTOCOL, "bad frame");
+    }
+  }
+
+  private apply(conn: Conn, update: Uint8Array, traceparent: string, tRecv: number) {
+    this.curTrace = traceparent;
+    this.curRecv = tRecv;
+    this.curPath = "local";
+    try { Y.applyUpdate(this.doc, update, conn); } finally { this.curTrace = ""; }
+  }
+
+  private persist(update: Uint8Array, onDurable?: () => void) {
+    // Copy: `update` is a view into the socket's receive buffer.
+    this.d.persister.enqueue(this.docId, update.slice(), onDurable);
+    if (++this.sinceCompaction >= this.d.cfg.compactEvery) {
+      this.sinceCompaction = 0;
+      this.d.scheduleCompaction(this.docId);
+    }
+    this.appended++;
+  }
+
+  // ---- fan-out ---------------------------------------------------------------
+  private onDocUpdate = (update: Uint8Array, origin: unknown) => {
+    if (origin === "load") return; // the room is not serving anyone yet
+    const frame = this.curTrace ? encodeUpdateT(this.curTrace, update) : encodeSyncUpdate(update);
+    const m = this.d.metrics;
+    for (const c of this.conns) {
+      if (c === origin) continue; // the author does not get its own edit back
+      c.send(frame);
+      if (this.curRecv > 0) m.syncLatency.observe({ path: this.curPath }, (nowMs() - this.curRecv) / 1000);
+    }
+    m.messages.inc({ dir: "out", type: "sync" }, this.conns.size);
+    // Updates that came from Redis or from a catch-up are never published again: no loops.
+    if (origin !== "redis" && origin !== "catchup") {
+      this.d.bus.publish(this.channel, encodeEnvelope({
+        kind: ENV_UPDATE, origin: this.d.cfg.gatewayId, tRecvMs: this.curRecv, traceparent: this.curTrace, payload: update,
+      }));
+    }
+  };
+
+  private onAwarenessUpdate = (
+    { added, updated, removed }: { added: number[]; updated: number[]; removed: number[] },
+    origin: unknown,
+  ) => {
+    const changed = added.concat(updated, removed);
+    const isConn = typeof origin === "object" && origin !== null && "awarenessIds" in origin;
+    if (isConn) {
+      const c = origin as Conn;
+      for (const id of added) c.awarenessIds.add(id);
+      for (const id of removed) c.awarenessIds.delete(id);
+    }
+    const payload = encodeAwarenessUpdate(this.awareness, changed);
+    const frame = encodeAwareness(payload);
+    for (const c of this.conns) if (c !== origin) c.sendDroppable(frame);
+    if (isConn || origin === "disconnect") {
+      this.d.bus.publish(this.channel, encodeEnvelope({
+        kind: ENV_AWARENESS, origin: this.d.cfg.gatewayId, tRecvMs: 0, traceparent: "", payload,
+      }));
+    }
+  };
+
+  // ---- from Redis ------------------------------------------------------------
+  private onEnvelope(m: Buffer) {
+    let env: Envelope;
+    try { env = decodeEnvelope(m); } catch (e) { this.d.log.warn({ msg: "bad_envelope", reason: (e as Error).message }); return; }
+    if (env.origin === this.d.cfg.gatewayId) return; // our own publish coming back
+    if (!this.ready) this.buffered.push(env);
+    else this.applyEnvelope(env);
+  }
+
+  private applyEnvelope(env: Envelope) {
+    try {
+      if (env.kind === ENV_UPDATE) {
+        this.curTrace = env.traceparent; this.curRecv = env.tRecvMs; this.curPath = "remote";
+        try { Y.applyUpdate(this.doc, env.payload, "redis"); } finally { this.curTrace = ""; }
+      } else if (env.kind === ENV_AWARENESS) {
+        applyAwarenessUpdate(this.awareness, env.payload, "redis");
+      }
+    } catch (e) {
+      this.d.log.warn({ msg: "bad_envelope", doc: this.docId, reason: (e as Error).message });
+    }
+  }
+}
+

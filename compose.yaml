@@ -1,0 +1,88 @@
+# Always run as: docker compose -p collab-backend ...  (scripts/up.sh does)
+# Cores 19-21 are this project's share of a shared host; see SPEC.md section 15.
+name: collab-backend
+
+x-gateway-env: &gateway-env
+  PORT: "8080"
+  DATABASE_URL: postgres://collab:${PG_PASSWORD:?run scripts/make-env.sh}@postgres:5432/collab
+  REDIS_URL: redis://redis:6379
+  JWT_SECRET: ${JWT_SECRET:?run scripts/make-env.sh}
+  AUTH_DEV_LOGIN: "1"          # lab shortcut: anyone may mint a token (README, limits)
+  WEB_DIR: /app/web/dist
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  gateway:
+    build: .
+    image: collab-backend-gateway:latest
+    environment: *gateway-env
+    cpuset: "19,20"
+    cpu_period: 10000
+    cpu_quota: ${GW_CPU_QUOTA_US:-4000}   # 0.4 vCPU per node (SPEC D9)
+    mem_limit: 512m
+    memswap_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+      start_period: 3s
+    restart: "no"
+
+  haproxy:
+    image: haproxy:3.0-alpine
+    volumes:
+      - ./deploy/haproxy/${LB_MODE:-rr}.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "127.0.0.1:18741:8080"
+      - "127.0.0.1:18747:8404"
+    cpuset: "20,21"
+    mem_limit: 256m
+    memswap_limit: 256m
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: collab
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?run scripts/make-env.sh}
+      POSTGRES_DB: collab
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_connections=60",
+              "-c", "synchronous_commit=on", "-c", "fsync=on"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    ports:
+      - "127.0.0.1:18742:5432"
+    cpuset: "20,21"
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collab -d collab"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    # Pub/sub only: no persistence. Redis is a fan-out bus, never the source of truth.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb",
+              "--client-output-buffer-limit", "pubsub 256mb 64mb 60"]
+    ports:
+      - "127.0.0.1:18743:6379"
+    cpuset: "20,21"
+    mem_limit: 384m
+    memswap_limit: 384m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+volumes:
+  pgdata:
+    name: collab-backend-pgdata
