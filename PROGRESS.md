@@ -84,5 +84,5 @@ The full table with reasons is SPEC.md section 2 (D1 to D23). The ones that shap
 - The host rebooted at 13:53 in the middle of the E0 calibration; the half-finished `e0-g4-q3000` run was discarded and repeated; `scripts/e0.sh` got a `SKIP` list and `scripts/e1e2.sh` skips finished runs.
 - Reboot also left every container exited; `scripts/up.sh` brought the stack back.
 - `e1-g1-A-r2` was ladder-limited (no step above 200 ms up to 400 editors); the other two runs of that set had their knee at 400.
-- Compaction contention (step 1 note) was not visible as a p99 outlier in the baseline runs (batch sizes 3-16, no step with server-side ack p99 spikes tied to it); not isolated separately.
+- Compaction contention (step 1 note): its effect on p99 was not measured separately in step 2 (no run varies `COMPACT_EVERY`); the baseline runs used the default.
 - Stack state: the compose stack is torn down at the end of this step (`docker compose -p collab-backend down -v`); images are kept as a cache until step 4.
