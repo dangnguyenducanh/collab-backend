@@ -32,7 +32,7 @@ fi
 first=$(echo "$gws" | head -1)
 inspect() { docker inspect -f "$1" "$first"; }
 quota=$(inspect '{{.HostConfig.CpuQuota}}'); period=$(inspect '{{.HostConfig.CpuPeriod}}')
-flags=$(inspect '{{range .Config.Env}}{{println .}}{{end}}' | { grep -E '^(BATCH_MS|WS_COMPRESSION|COMPACT_EVERY|PG_POOL_MAX)=' || true; } | tr '\n' ' ')
+flags=$(inspect '{{range .Config.Env}}{{println .}}{{end}}' | { grep -E '^(BATCH_MS|WS_COMPRESSION|COMPACT_EVERY|PG_POOL_MAX)=.' || true; } | tr '\n' ' ')
 lbmode=$(docker inspect -f '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' collab-backend-haproxy-1 | sed -n 's#.*/haproxy/\(.*\)\.cfg#\1#p')
 load_start=$(cut -d' ' -f1 /proc/loadavg)
 cat > "$raw/run.json" <<EOT

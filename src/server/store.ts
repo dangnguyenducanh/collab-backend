@@ -8,6 +8,22 @@ export type Role = "editor" | "viewer";
 export interface DocRow { id: string; title: string; owner: string; linkAccess: "none" | "view" | "edit" }
 export interface LoadedDoc { state: Uint8Array | null; uptoSeq: number; updates: Uint8Array[] }
 
+/**
+ * O1: several updates of the same document inside one group-commit batch become ONE row (fewer rows to insert,
+ * to compact and to load). Order between documents does not matter; a merge that throws keeps the rows as they are.
+ */
+export function mergeRowsPerDoc(docs: string[], updates: Uint8Array[]): { docs: string[]; updates: Uint8Array[] } {
+  const by = new Map<string, Uint8Array[]>();
+  for (let i = 0; i < docs.length; i++) (by.get(docs[i]) ?? by.set(docs[i], []).get(docs[i])!).push(updates[i]);
+  const od: string[] = [], ou: Uint8Array[] = [];
+  for (const [d, us] of by) {
+    let merged: Uint8Array[] = us;
+    if (us.length > 1) { try { merged = [Y.mergeUpdates(us)]; } catch { /* keep the single rows */ } }
+    for (const u of merged) { od.push(d); ou.push(u); }
+  }
+  return { docs: od, updates: ou };
+}
+
 const buf = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength);
 
 // Everything that touches Postgres, except the group-commit queue (Persister below).

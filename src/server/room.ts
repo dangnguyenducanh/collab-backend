@@ -31,6 +31,7 @@ export interface RoomDeps {
 }
 
 const nowMs = () => performance.timeOrigin + performance.now();
+interface OutEntry { update: Uint8Array; origin: unknown; recv: number; path: "local" | "remote"; publish: boolean }
 const MSG_NAMES = ["sync", "awareness", "ack", "edit", "hello", "update_t"];
 
 /**
@@ -56,6 +57,10 @@ export class Room {
   private curRecv = 0;
   private curSpan: TraceSpan | null = null; // span whose children are the fanout and publish spans of this update
   private curPath: "local" | "remote" = "local";
+  // O1 (BATCH_MS > 0): updates wait here for at most BATCH_MS and leave as one merged frame per recipient and one Redis publish.
+  private outbox: OutEntry[] = [];
+  private outTimer?: NodeJS.Timeout;
+  private afterFlush: Array<() => void> = []; // ACKs that must not be sent before the publish of their update
 
   constructor(readonly docId: string, private d: RoomDeps) {
     this.channel = channelFor(docId);
@@ -132,6 +137,8 @@ export class Room {
     this.closed = true;
     this.d.removeRoom(this); // first, synchronously: a new connection now creates a fresh Room
     clearTimeout(this.idleTimer);
+    clearTimeout(this.outTimer);
+    this.flushOutbox(); // O1: do not leave updates that peers on other gateways still wait for
     this.d.bus.unsubscribe(this.channel, this.handler);
     if (this.appended > 0 && opts.compact !== false) {
       try { await this.d.compactNow(this.docId); } catch { /* logged by the compactor */ }
@@ -145,6 +152,7 @@ export class Room {
   destroyNow() {
     this.closed = true;
     clearTimeout(this.idleTimer);
+    clearTimeout(this.outTimer);
     this.d.bus.unsubscribe(this.channel, this.handler);
     this.awareness.destroy();
     this.doc.destroy();
@@ -183,12 +191,20 @@ export class Room {
           const { seq, traceparent, update } = readEdit(dec);
           if (update.length > MAX_UPDATE_BYTES) return void conn.close(CLOSE.PROTOCOL, "too large");
           const sp = this.d.tracing.start("gateway.edit", traceparent, { "gateway.id": this.d.cfg.gatewayId, doc: this.docId, bytes: update.length }, tRecv);
+          const queued = this.outbox.length;
           try { this.apply(conn, update, traceparent, tRecv, sp); } catch (e) { sp?.end({ error: true }); throw e; } // a malformed update: nothing is persisted or acked
           sp?.end();
+          const inOutbox = this.outbox.length > queued; // O1 only: the update waits for the next flush
           const pw = sp && this.d.tracing.start("persist.wait", sp.traceparent, { "gateway.id": this.d.cfg.gatewayId }, nowMs());
           // ALWAYS persist, even if memory already had it (D18): memory may hold it only because another
           // gateway published it and then died before committing. The ACK means "committed in Postgres".
-          this.persist(update, (batch) => {
+          //
+          // With O1 the ACK additionally waits for the flush that publishes the update to Redis. Otherwise the commit
+          // (about 5 ms) can beat a 20 ms batch window, and a gateway killed in between would have acknowledged an
+          // update that the peers on other gateways never receive (it is durable, but nobody tells them).
+          let waiting = inOutbox ? 2 : 1;
+          const ack = (batch: number) => {
+            if (--waiting > 0) return;
             const ms = nowMs() - tRecv;
             this.d.metrics.ackSeconds.observe(ms / 1000);
             conn.sendAck(seq);
@@ -196,7 +212,9 @@ export class Room {
               pw.end({ "batch.size": batch });
               this.d.log.info({ msg: "traced_edit", doc: this.docId, conn: conn.id, ms: Math.round(ms * 10) / 10, trace_id: traceIdOf(traceparent) });
             }
-          });
+          };
+          if (inOutbox) this.afterFlush.push(() => ack(0));
+          this.persist(update, ack);
           break;
         }
         default:
@@ -234,6 +252,12 @@ export class Room {
   // ---- fan-out ---------------------------------------------------------------
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
     if (origin === "load") return; // the room is not serving anyone yet
+    // O1: batch everything except traced edits (they must show their own spans, and the trace tool wants them immediate).
+    if (this.d.cfg.batchMs > 0 && !this.curTrace) {
+      this.outbox.push({ update, origin, recv: this.curRecv, path: this.curPath, publish: origin !== "redis" && origin !== "catchup" });
+      this.outTimer ??= setTimeout(() => this.flushOutbox(), this.d.cfg.batchMs);
+      return;
+    }
     // Trace context: with tracing on, recipients get the fanout span as parent; with it off the incoming
     // traceparent is passed along unchanged, so a gateway without tracing does not break a trace.
     const gid = this.d.cfg.gatewayId;
@@ -257,6 +281,49 @@ export class Room {
       }), () => { this.publishFailed = true; pub?.end({ error: true }); }, () => pub?.end());
     }
   };
+
+  /**
+   * O1 flush. Every recipient gets ONE frame holding all queued updates that it did not author; a connection that
+   * authored some of them gets the merge of the others (rare: only the few authors of this tick pay for a second merge).
+   * One Redis publish carries the merge of the locally authored updates.
+   */
+  private flushOutbox() {
+    this.outTimer = undefined;
+    const out = this.outbox;
+    this.outbox = [];
+    const acks = this.afterFlush;
+    this.afterFlush = [];
+    if (out.length) {
+      const merge = (es: OutEntry[]) => (es.length === 1 ? es[0].update : Y.mergeUpdates(es.map((e) => e.update)));
+      const authors = new Set(out.map((e) => e.origin));
+      let common: Uint8Array | null = null; // frame for every connection that authored nothing in this batch
+      let frames = 0;
+      for (const c of this.conns) {
+        let frame: Uint8Array;
+        if (authors.has(c)) {
+          const others = out.filter((e) => e.origin !== c);
+          if (!others.length) continue;
+          frame = encodeSyncUpdate(merge(others));
+        } else frame = common ??= encodeSyncUpdate(merge(out));
+        c.send(frame);
+        frames++;
+      }
+      const now = nowMs();
+      for (const e of out) {
+        if (e.recv <= 0) continue;
+        const n = this.conns.size - (this.conns.has(e.origin as Conn) ? 1 : 0);
+        for (let i = 0; i < n; i++) this.d.metrics.syncLatency.observe({ path: e.path }, (now - e.recv) / 1000);
+      }
+      this.d.metrics.messages.inc({ dir: "out", type: "sync" }, frames);
+      const pub = out.filter((e) => e.publish);
+      if (pub.length) {
+        this.d.bus.publish(this.channel, encodeEnvelope({
+          kind: ENV_UPDATE, origin: this.d.cfg.gatewayId, tRecvMs: Math.min(...pub.map((e) => e.recv)), traceparent: "", payload: merge(pub),
+        }), () => { this.publishFailed = true; });
+      }
+    }
+    for (const f of acks) f();
+  }
 
   private onAwarenessUpdate = (
     { added, updated, removed }: { added: number[]; updated: number[]; removed: number[] },

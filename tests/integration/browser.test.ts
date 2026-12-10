@@ -30,9 +30,13 @@ describe.skipIf(!haveChrome)("A7 browser smoke", () => {
     await p1.goto(base);
     await p1.waitForFunction(() => location.hash.length > 10); // page 1 created a document
     const hash = new URL(p1.url()).hash;
+    // The page attaches its "change" handler after it has opened the document; filling the name earlier is silently lost
+    // (seen once in a full-suite run under load). Wait for the first sync before typing the name.
+    await p1.waitForSelector('#status[data-state="synced"]', { timeout: 10_000 });
     await p1.fill("#name", "alice"); await p1.dispatchEvent("#name", "change");
     const p2 = await browser.newPage();
     await p2.goto(base + hash);
+    await p2.waitForSelector('#status[data-state="synced"]', { timeout: 10_000 });
     await p2.fill("#name", "bob"); await p2.dispatchEvent("#name", "change");
     for (const p of [p1, p2]) await p.waitForSelector('#status[data-state="synced"]', { timeout: 10_000 });
 

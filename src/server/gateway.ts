@@ -11,7 +11,7 @@ import { makeHttpHandler } from "./http.js";
 import { makeLogger, type Logger } from "./log.js";
 import { createMetrics, type Metrics } from "./metrics.js";
 import { Room } from "./room.js";
-import { Persister, Store } from "./store.js";
+import { mergeRowsPerDoc, Persister, Store } from "./store.js";
 import { Tracing } from "./tracing.js";
 
 const WS_PATH = /^\/ws\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -55,7 +55,10 @@ export class Gateway {
     this.bus.onPublisherReady(() => { for (const r of this.rooms.values()) void r.resyncPeers(); });
 
     this.persister = new Persister(
-      (docs, updates) => this.store.appendBatch(docs, updates, cfg.gatewayId),
+      (docs, updates) => {
+        if (cfg.batchMs > 0) ({ docs, updates } = mergeRowsPerDoc(docs, updates)); // O1
+        return this.store.appendBatch(docs, updates, cfg.gatewayId);
+      },
       { batchMax: cfg.persistBatchMax, batchBytes: cfg.persistBatchBytes, queueMax: cfg.persistQueueMax, queueBytes: cfg.persistQueueBytes },
       {
         onBatch: (n, s) => { this.metrics.persistBatchSize.observe(n); this.metrics.persistBatchSeconds.observe(s); this.metrics.updatesPersisted.inc(n); },
@@ -138,7 +141,7 @@ export class Gateway {
     );
     this.conns.add(conn);
     this.metrics.connections.inc({ role: roleLabel });
-    this.log.info({ msg: "conn_open", doc: docId, conn: conn.id, user: who.sub, role: roleLabel });
+    this.log.info({ msg: "conn_open", doc: docId, conn: conn.id, user: who.sub, role: roleLabel, ext: ws.extensions || undefined });
 
     ws.on("pong", () => { conn.alive = true; });
     ws.on("error", () => {});

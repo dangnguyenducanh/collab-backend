@@ -11,6 +11,10 @@ x-gateway-env: &gateway-env
   WEB_DIR: /app/web/dist
   LOG_LEVEL: ${LOG_LEVEL:-info}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_ENDPOINT:-}   # set by scripts/up.sh ... obs; empty = tracing off
+  # Optimization flags (SPEC section 11). Empty = the gateway default (off). Set them in the environment of scripts/up.sh.
+  BATCH_MS: ${BATCH_MS:-}               # O1
+  WS_COMPRESSION: ${WS_COMPRESSION:-}   # O2
+  COMPACT_EVERY: ${COMPACT_EVERY:-}
 
 services:
   gateway:
