@@ -25,6 +25,7 @@ export interface Config {
   wsBufferHard: number;
   rateLimitPerSec: number;
   rateLimitBurst: number;
+  catchupRecheckMs: number;
   pingIntervalMs: number;
 }
 
@@ -54,6 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     wsBufferHard: 4 << 20,
     rateLimitPerSec: int(env.RATE_LIMIT_PER_SEC, 200),
     rateLimitBurst: int(env.RATE_LIMIT_BURST, 400),
+    catchupRecheckMs: int(env.CATCHUP_RECHECK_MS, 2000),
     pingIntervalMs: int(env.PING_INTERVAL_MS, 20_000),
   };
 }

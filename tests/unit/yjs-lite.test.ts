@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-// @ts-expect-error plain JS module shared with k6
 import { decodeUpdateStrings, encText, tokensIn } from "../../loadtest/k6/yjs-lite.js";
 import { rng } from "../helpers.js";
 

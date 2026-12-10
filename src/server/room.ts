@@ -4,7 +4,7 @@ import {
 } from "y-protocols/awareness";
 import {
   channelFor, CLOSE, decodeEnvelope, decoder, encodeAwareness, encodeEnvelope, encodeSyncStep1, encodeSyncStep2,
-  encodeSyncUpdate, encodeUpdateT, ENV_AWARENESS, ENV_UPDATE, MAX_UPDATE_BYTES, MSG_AWARENESS, MSG_EDIT,
+  encodeSyncUpdate, encodeUpdateT, ENV_AWARENESS, ENV_PRESENCE_REQ, ENV_RESYNC, ENV_UPDATE, MAX_UPDATE_BYTES, MSG_AWARENESS, MSG_EDIT,
   MSG_SYNC, readBytes, readEdit, readType, readUint, ROLE_EDITOR, SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE, type Envelope,
 } from "../protocol.js";
 import type { Bus } from "./bus.js";
@@ -21,7 +21,8 @@ export interface RoomDeps {
   persister: Persister;
   metrics: Metrics;
   log: Logger;
-  scheduleCompaction: (docId: string) => void;
+  /** false when a compaction of this document is already waiting (the caller keeps its counter and asks again later). */
+  scheduleCompaction: (docId: string) => boolean;
   compactNow: (docId: string) => Promise<void>;
   removeRoom: (room: Room) => void;
   loadFailed: (room: Room, err: Error) => void;
@@ -40,6 +41,7 @@ export class Room {
   readonly conns = new Set<Conn>();
   ready = false;
   closed = false;
+  publishFailed = false; // a publish failed since the last RESYNC: peers may have missed updates
   appended = 0; // rows this gateway appended since the last compaction trigger
   private sinceCompaction = 0;
   private buffered: Envelope[] = []; // Redis envelopes that arrive while we are still loading
@@ -69,6 +71,7 @@ export class Room {
     this.ready = true;
     for (const env of this.buffered.splice(0)) this.applyEnvelope(env);
     for (const w of this.waiting.splice(0)) w();
+    this.requestPresence();
     this.d.log.info({ msg: "room_open", doc: this.docId, rows: updates.length });
   }
 
@@ -90,6 +93,7 @@ export class Room {
         this.curRecv = 0; this.curTrace = ""; this.curPath = "remote";
         this.applyStored(state, updates, "catchup");
         this.d.metrics.catchups.inc();
+        this.requestPresence(); // awareness is not stored anywhere; peers still hold it
         this.d.log.info({ msg: "catchup", doc: this.docId, rows: updates.length });
         return;
       } catch (e) {
@@ -200,13 +204,18 @@ export class Room {
     try { Y.applyUpdate(this.doc, update, conn); } finally { this.curTrace = ""; }
   }
 
+  /** Called when a compaction of this document finished: appends that arrived meanwhile may already be due again. */
+  recheckCompaction() {
+    if (!this.closed && this.sinceCompaction >= this.d.cfg.compactEvery && this.d.scheduleCompaction(this.docId)) this.sinceCompaction = 0;
+  }
+
   private persist(update: Uint8Array, onDurable?: () => void) {
     // Copy: `update` is a view into the socket's receive buffer.
-    this.d.persister.enqueue(this.docId, update.slice(), onDurable);
-    if (++this.sinceCompaction >= this.d.cfg.compactEvery) {
-      this.sinceCompaction = 0;
-      this.d.scheduleCompaction(this.docId);
-    }
+    this.d.persister.enqueue(this.docId, update.slice(), () => {
+      // Count COMMITTED rows: a compaction can only fold what is already in Postgres.
+      if (++this.sinceCompaction >= this.d.cfg.compactEvery && this.d.scheduleCompaction(this.docId)) this.sinceCompaction = 0;
+      onDurable?.();
+    });
     this.appended++;
   }
 
@@ -225,7 +234,7 @@ export class Room {
     if (origin !== "redis" && origin !== "catchup") {
       this.d.bus.publish(this.channel, encodeEnvelope({
         kind: ENV_UPDATE, origin: this.d.cfg.gatewayId, tRecvMs: this.curRecv, traceparent: this.curTrace, payload: update,
-      }));
+      }), () => { this.publishFailed = true; });
     }
   };
 
@@ -250,6 +259,35 @@ export class Room {
     }
   };
 
+  /** Presence lives only in memory of the gateways that hold the sockets, so a fresh room asks them for it. */
+  private requestPresence() {
+    this.d.bus.publish(this.channel, encodeEnvelope({
+      kind: ENV_PRESENCE_REQ, origin: this.d.cfg.gatewayId, tRecvMs: 0, traceparent: "", payload: new Uint8Array(0),
+    }));
+  }
+
+  private answerPresence() {
+    const ids = [...this.conns].flatMap((c) => [...c.awarenessIds]);
+    if (!ids.length) return;
+    this.d.bus.publish(this.channel, encodeEnvelope({
+      kind: ENV_AWARENESS, origin: this.d.cfg.gatewayId, tRecvMs: 0, traceparent: "", payload: encodeAwarenessUpdate(this.awareness, ids),
+    }));
+  }
+
+  /**
+   * Publisher side of the outage story. Updates whose publish failed were never delivered to ANY other
+   * gateway. Once the publisher works again we tell the peers to read Postgres; we first wait until
+   * everything we queued is committed, otherwise their read could miss the very updates they need.
+   */
+  async resyncPeers() {
+    if (!this.publishFailed || this.closed) return;
+    this.publishFailed = false;
+    await this.d.persister.whenFlushed();
+    this.d.bus.publish(this.channel, encodeEnvelope({
+      kind: ENV_RESYNC, origin: this.d.cfg.gatewayId, tRecvMs: 0, traceparent: "", payload: new Uint8Array(0),
+    }), () => { this.publishFailed = true; });
+  }
+
   // ---- from Redis ------------------------------------------------------------
   private onEnvelope(m: Buffer) {
     let env: Envelope;
@@ -266,6 +304,10 @@ export class Room {
         try { Y.applyUpdate(this.doc, env.payload, "redis"); } finally { this.curTrace = ""; }
       } else if (env.kind === ENV_AWARENESS) {
         applyAwarenessUpdate(this.awareness, env.payload, "redis");
+      } else if (env.kind === ENV_RESYNC) {
+        void this.catchUp();
+      } else if (env.kind === ENV_PRESENCE_REQ) {
+        this.answerPresence();
       }
     } catch (e) {
       this.d.log.warn({ msg: "bad_envelope", doc: this.docId, reason: (e as Error).message });

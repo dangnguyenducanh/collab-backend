@@ -40,7 +40,16 @@ export class Gateway {
     this.bus.onState = (up) => this.metrics.redisState.set(up ? 1 : 0);
     this.bus.onPublishError = () => this.metrics.redisPublishErrors.inc();
     // After Redis comes back, messages published meanwhile are gone: every open room re-reads Postgres.
-    this.bus.onReconnect(() => { for (const r of this.rooms.values()) void r.catchUp(); });
+    // A second read a little later covers updates that were published into the gap (lost) but committed only
+    // after the first read; their commit latency is far below this delay unless Postgres is stalled.
+    this.bus.onReconnect(() => {
+      for (const r of this.rooms.values()) {
+        void r.catchUp();
+        setTimeout(() => void r.catchUp(), cfg.catchupRecheckMs).unref();
+      }
+    });
+    // ... and rooms whose publishes failed during the outage tell their peers to do the same.
+    this.bus.onPublisherReady(() => { for (const r of this.rooms.values()) void r.resyncPeers(); });
 
     this.persister = new Persister(
       (docs, updates) => this.store.appendBatch(docs, updates, cfg.gatewayId),
@@ -181,9 +190,10 @@ export class Gateway {
   }
 
   // ---- compaction: one at a time per gateway --------------------------------------
-  private scheduleCompaction(docId: string) {
-    if (this.stopping || this.compactPending.has(docId)) return;
+  private scheduleCompaction(docId: string): boolean {
+    if (this.stopping || this.compactPending.has(docId)) return false;
     void this.compactNow(docId);
+    return true;
   }
 
   private compactNow(docId: string): Promise<void> {
@@ -201,6 +211,7 @@ export class Gateway {
         this.metrics.compactions.inc({ result: "error" });
         this.log.warn({ msg: "compaction", doc: docId, result: "error", reason: (e as Error).message });
       }
+      this.rooms.get(docId)?.recheckCompaction();
     });
     return this.compactChain;
   }

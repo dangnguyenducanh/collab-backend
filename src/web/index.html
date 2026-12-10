@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>collab-backend editor</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #fbfbfa; --fg: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --card: #fff; --accent: #1f6feb; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #161615; --fg: #ececea; --muted: #9a9a94; --line: #34342f; --card: #1d1d1b; --accent: #6ea8ff; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+    header { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+    header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+    label { color: var(--muted); font-size: 13px; }
+    input, button { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    #status { font-size: 13px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
+    #status[data-state="synced"] { border-color: #2a9d5c; color: #2a9d5c; }
+    #status[data-state="offline"], #status[data-state="stopped"] { border-color: #c0392b; color: #c0392b; }
+    #unsaved { font-size: 13px; color: var(--muted); }
+    #users { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+    .user { font-size: 13px; padding: 2px 8px; border-radius: 10px; color: #111; }
+    main { max-width: 860px; margin: 16px auto; padding: 0 16px; }
+    #editor { border: 1px solid var(--line); border-radius: 8px; background: var(--card); min-height: 60vh; }
+    .cm-editor { min-height: 60vh; }
+    .cm-editor.cm-focused { outline: 2px solid var(--accent); }
+    .cm-scroller { font: 15px/1.6 ui-monospace, monospace; }
+    #error { color: #c0392b; margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>collab-backend</h1>
+    <label>name <input id="name" size="12" autocomplete="off"></label>
+    <button id="new">New document</button>
+    <span id="status" data-state="connecting">connecting</span>
+    <span id="unsaved"></span>
+    <div id="users" aria-label="online users"></div>
+  </header>
+  <main>
+    <div id="error" role="alert"></div>
+    <div id="editor"></div>
+  </main>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

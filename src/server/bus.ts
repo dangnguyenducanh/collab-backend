@@ -20,6 +20,7 @@ export class Bus {
   connected = false;
   onState?: (up: boolean) => void;
   onPublishError?: () => void;
+  private pubReadyCbs: Array<() => void> = [];
   lastOkMs = 0;
 
   constructor(url: string, private log?: Logger) {
@@ -29,6 +30,7 @@ export class Bus {
     this.pub = new Redis(url, { ...common, enableOfflineQueue: false });
     this.sub = new Redis(url, { ...common, enableOfflineQueue: false, autoResubscribe: false });
     this.pub.on("error", () => { /* counted at publish; ioredis reconnects by itself */ });
+    this.pub.on("ready", () => { for (const cb of this.pubReadyCbs) cb(); });
     this.sub.on("error", () => {});
     this.sub.on("ready", () => void this.onReady());
     this.sub.on("close", () => { if (this.connected) { this.connected = false; this.onState?.(false); this.log?.warn({ msg: "redis_state", state: "down" }); } });
@@ -56,6 +58,9 @@ export class Bus {
     while (!this.connected && Date.now() - t0 < timeoutMs) await new Promise((r) => setTimeout(r, 25));
   }
 
+  /** The publisher connection is usable again (also fires once at startup). */
+  onPublisherReady(cb: () => void) { this.pubReadyCbs.push(cb); }
+
   /** Called after a reconnect, once all channels are subscribed again. */
   onReconnect(cb: () => void) { this.reconnectCbs.push(cb); }
 
@@ -80,10 +85,11 @@ export class Bus {
     }
   }
 
-  publish(channel: string, payload: Uint8Array) {
+  /** Fire and forget. `onFail` lets the room remember that peers may have missed something. */
+  publish(channel: string, payload: Uint8Array, onFail?: () => void) {
     this.pub.publish(channel, Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength)).then(
       () => { this.lastOkMs = Date.now(); },
-      () => this.onPublishError?.(),
+      () => { this.onPublishError?.(); onFail?.(); },
     );
   }
 

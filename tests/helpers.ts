@@ -102,3 +102,21 @@ export function upgradeStatus(ws: WebSocket): Promise<number> {
     ws.on("error", () => {});
   });
 }
+
+/** The Yjs ids inside one acknowledged update: what the verifier must find in Postgres. */
+export function ackedItems(doc: string, update: Uint8Array) {
+  const d = Y.decodeUpdate(update);
+  const items: Array<{ doc: string; client: number; clock: number; len: number; del?: boolean }> = [];
+  for (const s of d.structs) if ("content" in s) items.push({ doc, client: s.id.client, clock: s.id.clock, len: s.length });
+  for (const [client, ranges] of d.ds.clients) for (const r of ranges) items.push({ doc, client, clock: r.clock, len: r.len, del: true });
+  return items;
+}
+
+/** Sum of one labelled counter value from a gateway's registry, e.g. compactions{result="compacted"}. */
+export async function counter(gw: Gateway, name: string, labels: Record<string, string> = {}): Promise<number> {
+  const m = (await gw.metrics.registry.getMetricsAsJSON()).find((x) => x.name === name);
+  if (!m) return 0;
+  return (m.values as Array<{ value: number; labels: Record<string, string> }>)
+    .filter((v) => Object.entries(labels).every(([k, val]) => v.labels[k] === val))
+    .reduce((a, v) => a + v.value, 0);
+}

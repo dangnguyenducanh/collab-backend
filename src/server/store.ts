@@ -223,6 +223,16 @@ export class Persister {
     }
   }
 
+  /** Resolves when everything queued so far is committed (entries commit in order, so the last one is enough). */
+  whenFlushed(): Promise<void> {
+    const last = this.queue[this.queue.length - 1];
+    if (!last) return Promise.resolve();
+    return new Promise((resolve) => {
+      const prev = last.onDurable;
+      last.onDurable = () => { prev?.(); resolve(); };
+    });
+  }
+
   /** Resolves when the queue is empty, or after `timeoutMs` (shutdown must not hang on a dead Postgres). */
   drain(timeoutMs: number): Promise<boolean> {
     if (!this.queue.length && !this.running) return Promise.resolve(true);
