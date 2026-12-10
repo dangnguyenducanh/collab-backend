@@ -24,7 +24,7 @@ for lad in ${LADDERS:-A B}; do
       id="e5$(echo "$lad" | tr 'AB' 'ab')-g$n-$lad-r$rep"
       [ -f "results/runs/$id.json" ] && continue
       [ -e "results/raw/$id" ] && { echo "$(date +%T) $id: leftover raw dir from an interrupted run, moving it to results/raw/$id.interrupted"; mv "results/raw/$id" "results/raw/$id.interrupted"; }
-      if [ "$cur" != "$n" ]; then scripts/up.sh "$n" hash >/dev/null 2>&1 || { echo "up failed for $id"; continue; }; cur=$n; fi
+      if [ "$cur" != "$n" ]; then scripts/up.sh "$n" hash > "logs/up-$id.log" 2>&1 || { echo "up failed for $id (see logs/up-$id.log)"; continue; }; cur=$n; fi
       echo "$(date +%T) start $id (load $(cut -d' ' -f1 /proc/loadavg))"
       CONFIG=final REP=$rep scripts/run-ladder.sh "$id" "$lad" STEPS=$steps STEP_EDITORS=$se LATENCY_SAMPLE_EVERY=$smp 2>&1 | tail -3
     done
