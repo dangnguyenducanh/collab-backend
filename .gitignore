@@ -1,0 +1,31 @@
+# data, logs, build output
+data/
+logs/
+build/
+dist/
+private/
+.venv/
+node_modules/
+corpora/crashes
+*.db
+*.log
+*.pid
+.env
+.env.*
+!.env.example
+coverage/
+.vitest-cache/
+
+# raw run output (large); summaries under results/ are committed
+results/raw/
+*.pcap
+*.heapsnapshot
+*.cpuprofile
+*.tgz
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+__pycache__/
+*.pyc
