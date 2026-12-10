@@ -1,9 +1,9 @@
 # collab-backend: SPEC
 
-The contract the build agents follow. An engineer should be able to build the project from this file alone.
+The contract the build follows. An engineer should be able to build the project from this file alone.
 Everything here was checked on the build host on 2026-12-10 unless marked "verify in step N".
 
-Contents: 1 Goal and story · 2 Decisions · 3 Architecture · 4 Wire protocol · 5 Server behaviour · 6 Client provider · 7 Data and workloads · 8 Observability · 9 Load-test method · 10 Failure tests · 11 Optimizations · 12 CV-bullet measurement plan · 13 Experiments, table, plot · 14 Repo layout · 15 Runtime, ports, resources · 16 Milestones and acceptance checks · 17 Risks · 18 References · 19 Build steps
+Contents: 1 Goal and story · 2 Decisions · 3 Architecture · 4 Wire protocol · 5 Server behaviour · 6 Client provider · 7 Data and workloads · 8 Observability · 9 Load-test method · 10 Failure tests · 11 Optimizations · 12 Headline-claim measurement plan · 13 Experiments, table, plot · 14 Repo layout · 15 Runtime, ports, resources · 16 Milestones and acceptance checks · 17 Risks · 18 References · 19 Build steps
 
 ---
 
@@ -11,8 +11,7 @@ Contents: 1 Goal and story · 2 Decisions · 3 Architecture · 4 Wire protocol �
 
 **Goal.** A backend for real-time collaborative text editing that I can explain line by line and that comes with numbers: how many concurrent editors it carries at what latency, how it scales from 1 to 2 to 4 gateway nodes, and what happens to acknowledged edits when a gateway is killed, Redis restarts or Postgres is cut off.
 
-**Target CV bullet** (placeholders stay unfilled until measured, see section 12):
-"Built a real-time collaborative editor backend (Yjs CRDT sync over WebSockets, Redis pub/sub fan-out, Postgres snapshots): load-tested with k6 to [N] concurrent editors across [D] documents at p99 sync latency [X] ms; scaled to [K] gateway nodes with no lost edits when a node was killed mid-session."
+**Headline claim** (numbers stay open until measured, see section 12): a real-time collaborative editor backend (Yjs CRDT sync over WebSockets, Redis pub/sub fan-out, Postgres snapshots) load-tested with k6 to N concurrent editors across D documents at p99 sync latency X ms, run on K gateway nodes with no lost edits when a node is killed mid-session ("scaled" only if capacity grows at least 1.3x per doubling).
 
 **The story I tell in an interview (about two minutes).**
 1. Text editing by many people at once needs a merge rule that never loses an edit and converges regardless of message order. I use a CRDT (Yjs, algorithm YATA) instead of writing operational transform, because the merge rule is a library-proven property and my job is the system around it.
@@ -30,14 +29,14 @@ Contents: 1 Goal and story · 2 Decisions · 3 Architecture · 4 Wire protocol �
 | D2 | **Yjs 13.6.33 + y-protocols 1.0.7 + lib0 0.2.120** for CRDT, sync and awareness | Reference implementation, YATA, binary update format v1, state vectors. Not re-implemented: the project is the system around it. |
 | D3 | **Raw `ws` 8.23.2** WebSocket server (no Socket.IO, no y-websocket) | y-websocket is a single-node reference server. Writing the gateway myself on `ws` + y-protocols is what makes every line explainable. Pure-JS fallback is fine; `bufferutil`/`utf-8-validate` are optional dependencies for speed. |
 | D4 | **Own acknowledgement protocol** (message types ACK=2, EDIT=3) on top of the y-protocols framing | y-protocols has no acks, so "no acknowledged edit lost" would be unmeasurable. Types 0 and 1 stay compatible with y-websocket framing; unknown types are ignored. |
-| D5 | **Redis 7.4 pub/sub**, one channel per document (`collab:doc:<id>`), ioredis 5.11.1 | The owner's choice. Simple, fast, loses messages on outage, so Postgres catch-up is part of the design. Redis Streams (as in y-redis) rejected: durable log is already Postgres. Sharded pub/sub is for Redis Cluster; this is a single instance. |
-| D6 | **Postgres 17**: `doc_updates` append-only log + `doc_snapshots`, `pg` 8.23.1, one PL/pgSQL function for append | Owner's choice. Group-committed append in one round trip; snapshot compaction in one transaction. |
+| D5 | **Redis 7.4 pub/sub**, one channel per document (`collab:doc:<id>`), ioredis 5.11.1 | Chosen up front. Simple, fast, loses messages on outage, so Postgres catch-up is part of the design. Redis Streams (as in y-redis) rejected: durable log is already Postgres. Sharded pub/sub is for Redis Cluster; this is a single instance. |
+| D6 | **Postgres 17**: `doc_updates` append-only log + `doc_snapshots`, `pg` 8.23.1, one PL/pgSQL function for append | Chosen up front. Group-committed append in one round trip; snapshot compaction in one transaction. |
 | D7 | **HAProxy 3.0 (`haproxy:3.0-alpine`)** as the load balancer, not nginx | Active health checks with `on-marked-down shutdown-sessions` (fast failover on kill), runtime DNS (`resolvers docker` + `server-template`) so `docker compose up --scale gateway=N` works without regenerating config, and `balance uri` + `hash-type consistent` gives consistent hashing by document path for optimization O4. Config validated with `haproxy -c` on this host (section 15). nginx open source has only passive checks. |
-| D8 | **No kind / Kubernetes**: N gateway containers behind HAProxy via `docker compose --scale gateway=N` | Orchestrator note; no Kubernetes on this shared host. Stated in the README. |
+| D8 | **No kind / Kubernetes**: N gateway containers behind HAProxy via `docker compose --scale gateway=N` | No Kubernetes on this shared host. Stated in the README. |
 | D9 | **Gateway node = one container capped at 0.4 vCPU** (`cpu_period: 10000`, `cpu_quota: 4000`, cpuset 19-20), 512 MB | Only 3 cores exist. Without a per-node cap, 4 nodes on 2 cores cannot beat 2 nodes and the scaling experiment would be meaningless. A 10 ms CFS period bounds throttle stalls to at most 6 ms. 1, 2, 4 nodes then use 0.4, 0.8, 1.6 cores. The cap is a knob (`GW_CPU_QUOTA_US`); if calibration shows the load generator or infrastructure saturates first, lower it and record the change. All results are labelled single-host. |
 | D10 | **k6 (`grafana/k6:1.4.0`) with `k6/websockets`**, hand-written minimal Yjs update encoder in the k6 script (section 9.2) | k6 cannot import Yjs in a sensible way (goja runtime, no npm bundle of lib0 worth the CPU). The encoder is byte-for-byte verified against Yjs 13.6.33 on this host (prototype, section 9.2) and a unit test pins it in CI. Real Yjs clients (Node) are used for correctness and failure tests, k6 for load. |
 | D11 | **Failure tests use a Node harness with real Yjs clients**, not k6 | Needs the real provider (pending list, resend), per-update ids from Yjs, and `docker` control (kill, restart, network disconnect). The mechanical "no lost edits" audit runs on both (k6 writes acked clocks to its log, harness writes JSONL). |
-| D12 | **JWT HS256 via `jose` 6.3.1**, dev token endpoint behind `AUTH_DEV_LOGIN=1` | Owner asked for JWT auth. No password database: a documented lab shortcut; document access control (owner/editor/viewer/link access) is real. |
+| D12 | **JWT HS256 via `jose` 6.3.1**, dev token endpoint behind `AUTH_DEV_LOGIN=1` | JWT auth was a requirement. No password database: a documented lab shortcut; document access control (owner/editor/viewer/link access) is real. |
 | D13 | **Observability stack**: prom-client, `prom/prometheus:v3.5.0`, `grafana/grafana:12.1.0` with provisioned dashboard JSON, OpenTelemetry API/SDK with manual spans exported OTLP/HTTP to `jaegertracing/all-in-one:1.76.0` (profile `obs`), pino JSON logs | Orchestrator note: keep it light. Manual spans only, created only for edits that carry a `traceparent`, so the hot path pays nothing during load. Fallback if the Jaeger image cannot be pulled: file exporter writing `results/trace-edit.json` plus a text waterfall. |
 | D14 | **Web editor**: CodeMirror 6 + `y-codemirror.next` 0.3.6 bundled with esbuild 0.28.2, served by the gateway | Gives cursors and presence for free through awareness. Smoke-tested bundling on this host (458 kB minified, one copy of Yjs). |
 | D15 | **Tests: vitest 3.2.7**; integration tests start gateways in-process against the compose Postgres and Redis | Fast, several gateways in one process, no docker needed for the gateway itself. `npm audit` flags two dev-only vitest transitive packages (tinypool, @vitest/mocker); `npm audit --omit=dev` is clean; accepted, local test runner only. |
@@ -48,7 +47,7 @@ Contents: 1 Goal and story · 2 Decisions · 3 Architecture · 4 Wire protocol �
 | D20 | **Host ports (127.0.0.1 only)**: 18741 HAProxy WS/HTTP, 18742 Postgres, 18743 Redis, 18744 Prometheus, 18745 Grafana, 18746 Jaeger UI, 18747 HAProxy stats | Free on this host at spec time (checked with `ss`); only bound to loopback. |
 | D21 | **Documents**: UUID ids, plain Y.Text named `t` for the editor; the load generator also uses Y.Text `t` | One shared text per document keeps the model simple; Yjs types are not the interesting part. |
 | D22 | **Python only for plots/tables** (`swecy` env: matplotlib 3.11, numpy), run with `PYTHONNOUSERSITE=1 $E/bin/python` | Already in the shared env; `scripts/requirements.txt` documents it. |
-| D23 | **No LLM, no GPU** anywhere | Owner rule for this batch. `CUDA_VISIBLE_DEVICES=""` is exported by scripts for hygiene. |
+| D23 | **No LLM, no GPU** anywhere | Project rule. `CUDA_VISIBLE_DEVICES=""` is exported by scripts for hygiene. |
 
 ## 3. Architecture and components
 
@@ -292,14 +291,14 @@ Acceptance for every repetition: verifier `missing = 0`; all clients converge; u
 | O3 | **Per-room sharding by consistent hashing** at the LB: `balance uri` + `hash-type consistent` on `/ws/<docId>`, so all editors of a document share one gateway and cross-gateway Redis traffic for it disappears | `LB_MODE=hash` | Removes Redis hop for most documents; risk: uneven load for few hot documents (ladder A with 50 documents over 4 nodes). |
 Decision rule: run each (and O1+O3) at fixed offered load = 80 % of the 2-node baseline knee, 3 repetitions, 4 min each; keep an optimization only if p99 improves (median) and ack p99 and error rates do not regress; combine the kept ones as the "final" configuration used for the headline ladders. Every decision (kept or dropped) with numbers goes in LOADTEST.md and the README.
 
-## 12. Measurement plan for the CV bullet
+## 12. Measurement plan for the headline claim
 
-| Placeholder | What it will be | How it is measured | Reword if it cannot be measured |
+| Quantity | What it will be | How it is measured | Reword if it cannot be measured |
 |-------------|-----------------|--------------------|-------------------------------|
-| **[N]** concurrent editors | Sustained editors (9.4) of the **final configuration at 4 gateway nodes**, the highest valid ladder step with step p99 ≤ 200 ms; value = median of 3 independent ladder runs (min–max in README) | `results/capacity.csv` from k6 summaries (section 9); editors actually connected at that step | If k6 or the host saturates before the knee (validity rule 1 or 6): "sustained N editors (load-generator-limited, single 3-core host)". If even the smallest step breaks 200 ms: report the real small number and the threshold used. |
-| **[D]** documents | Documents in that ladder step (ladder A: 50, ladder B: `N/5`); the CV uses the ladder that gave the larger N and names the editors per document | Ladder configuration of the run | none needed |
-| **[X]** p99 sync latency (ms) | p99 of `sync_latency_ms` over the measurement window of that step, median of the 3 runs; p50 stated beside it; resolution 1 ms | k6 summary submetric; cross-checked against server-side `collab_sync_latency_seconds` | If the median of 3 is > 200 ms at every valid step, drop the "at p99 …" clause and quote the measured one. |
-| **[K]** gateway nodes | The largest N for which the `gateway-kill` scenario passed **all 5 repetitions with 0 missing acknowledged updates**; expected 4 | `results/failure/gateway-kill-g<N>.json` | If a lost acknowledged edit is ever found, it is a bug to fix and re-run, not a wording issue; if it cannot be fixed, the "no lost edits" claim is removed and the loss reported. If scaling 1→2→4 nodes gives < 1.3× capacity per doubling, say "ran on K gateway nodes" without "scaled". |
+| **N** concurrent editors | Sustained editors (9.4) of the **final configuration at 4 gateway nodes**, the highest valid ladder step with step p99 ≤ 200 ms; value = median of 3 independent ladder runs (min–max in README) | `results/capacity.csv` from k6 summaries (section 9); editors actually connected at that step | If k6 or the host saturates before the knee (validity rule 1 or 6): "sustained N editors (load-generator-limited, single 3-core host)". If even the smallest step breaks 200 ms: report the real small number and the threshold used. |
+| **D** documents | Documents in that ladder step (ladder A: 50, ladder B: `N/5`); the headline uses the ladder that gave the larger N and names the editors per document | Ladder configuration of the run | none needed |
+| **X** p99 sync latency (ms) | p99 of `sync_latency_ms` over the measurement window of that step, median of the 3 runs; p50 stated beside it; resolution 1 ms | k6 summary submetric; cross-checked against server-side `collab_sync_latency_seconds` | If the median of 3 is > 200 ms at every valid step, drop the "at p99 …" clause and quote the measured one. |
+| **K** gateway nodes | The largest N for which the `gateway-kill` scenario passed **all 5 repetitions with 0 missing acknowledged updates**; expected 4 | `results/failure/gateway-kill-g<N>.json` | If a lost acknowledged edit is ever found, it is a bug to fix and re-run, not a wording issue; if it cannot be fixed, the "no lost edits" claim is removed and the loss reported. If scaling 1→2→4 nodes gives < 1.3× capacity per doubling, say "ran on K gateway nodes" without "scaled". |
 Also in the README, never above the evidence: baseline named (round-robin LB, 0.4 vCPU nodes, single host, k6 on the same host), machine and load average stated.
 
 ## 13. Experiments, results table, key plot
@@ -400,7 +399,7 @@ backend gw
 **Scripts**: `scripts/up.sh <N> <rr|hash> [obs]` (creates `.env` if missing, `docker compose -p collab-backend up -d --build --scale gateway=N`, waits for healthy), `scripts/run-ladder.sh <run-config>` (starts samplers, k6, collectors, verifier, appends the run to `results/capacity.csv`), `scripts/down.sh` (`docker compose -p collab-backend down -v --remove-orphans`, then removes images `collab-backend-*` and pulled images that only this project used). All scripts `export CUDA_VISIBLE_DEVICES=""`, use `PYTHONNOUSERSITE=1 ~/miniconda3/envs/swecy/bin/python` for Python, `~/.nvm/versions/node/v22.22.1/bin` for Node, never touch containers not prefixed `collab-backend-`.
 
 ## 16. Milestones and acceptance checks
-Milestone numbers follow the owner's list; "IT" = integration test.
+Milestone numbers follow my original list; "IT" = integration test.
 
 **M1 Single-node MVP.** Gateway with JWT auth, rooms, presence, persistence/reload, web editor, integration tests.
 - A1 `npm run build && npm test` green on a clean checkout with Postgres and Redis from compose (`taskset -c 19-21`).
@@ -439,9 +438,9 @@ Milestone numbers follow the owner's list; "IT" = integration test.
 - F2 The final configuration passes the full unit/integration suite and the M5 kill test again.
 
 **M7 README and delivery.**
-- G1 README: results table first (capacity, failure, optimization), architecture diagram (Mermaid, as section 3), key plot, method, "What didn't work" with numbers, reproduce steps with generic commands (no absolute host paths), limits (single host, 0.4 vCPU nodes, k6 on same host, 1 ms resolution, dev-login auth, no TLS).
+- G1 README with six sections: introduction, overview (features, Mermaid architecture, method, capacity/failure/optimization tables, key plot, "What didn't work" with numbers), tech stack, getting started with generic commands (no absolute host paths), contributing, conclusion with limits (single host, 0.4 vCPU nodes, k6 on same host, 1 ms resolution, dev-login auth, no TLS) and licence.
 - G2 Every README number appears in a file under `results/` written by a committed script and the README names the command.
-- G3 CV bullet in README ("what I can claim") filled only with measured values or reworded per section 12.
+- G3 The headline claim in the README is filled only with measured values or reworded per section 12.
 - G4 `docker compose -p collab-backend down -v` run, own images removed, no process of this repo left running; PROGRESS.md final.
 
 ## 17. Risks and mitigations
@@ -494,5 +493,5 @@ Four sequential steps. Each ends with `git commit` (Conventional Commits, no tra
 - **Acceptance.** H1–H2 of M5 and F1–F2 of M6; every kept/dropped optimization has numbers; the final configuration still passes the test suite.
 
 ### Step 4: Headline runs, README, teardown (M7)
-- **Goal.** E5 headline ladders with the final configuration (3 repetitions, 1/2/4 nodes, ladder A at minimum), re-run of the 4-node kill test on the final configuration, `scripts/make-tables.py` producing `results/summary.md`, final plots, README (results table first, Mermaid architecture, key plot, method, "What didn't work", reproduce, limits, CV bullet with measured values or rewording per section 12), final PROGRESS.md, `docker compose -p collab-backend down -v`, own images removed, no process left.
+- **Goal.** E5 headline ladders with the final configuration (3 repetitions, 1/2/4 nodes, ladder A at minimum), re-run of the 4-node kill test on the final configuration, `scripts/make-tables.py` producing `results/summary.md`, final plots, README (introduction, overview with results and Mermaid architecture, key plot, method, "What didn't work", tech stack, reproduce, contributing, conclusion; headline claim with measured values or rewording per section 12), final PROGRESS.md, `docker compose -p collab-backend down -v`, own images removed, no process left.
 - **Acceptance.** G1–G4; fresh-clone reproduce commands in the README were run once end to end for a short smoke (`scripts/up.sh 2 rr` → `npm test` → one 60 s k6 smoke → `scripts/down.sh`).

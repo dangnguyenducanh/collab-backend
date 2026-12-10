@@ -111,7 +111,7 @@ The full table with reasons is SPEC.md section 2 (D1 to D23). The ones that shap
 ### Problems and notes
 - The load average stayed at 20 to 73 during all runs; every number is a single-host number with k6 on the same host.
 - E1 re-check with the fixed gateway (6 runs) and E1 with hash routing (6 runs) were made at a higher load than E1 (43 to 83 against 26 to 36), so they cannot be compared with the old baseline directly. Step 4 must state that and re-measure 1 gateway for the final configuration (the 1-gateway value so far is 350 [350-400] from the old gateway).
-- The CV bullet: "scaled to K nodes" needs at least 1.3x per doubling. Hash routing gives 1.5x from 2 to 4 gateways but the ranges overlap; 1 to 2 gateways with the final configuration is not yet measured. Failure evidence is solid: 4 gateways, node killed mid-session, 5 of 5 repetitions, 0 missing (about 127,000 acknowledged items per set).
+- The headline claim: "scaled to K nodes" needs at least 1.3x per doubling. Hash routing gives 1.5x from 2 to 4 gateways but the ranges overlap; 1 to 2 gateways with the final configuration is not yet measured. Failure evidence is solid: 4 gateways, node killed mid-session, 5 of 5 repetitions, 0 missing (about 127,000 acknowledged items per set).
 - Stack state at the end of this step: torn down with `docker compose -p collab-backend down -v`; images stay as a cache until step 4. No background job is left.
 
 ## Step 4 report (2026-12-11)
@@ -125,14 +125,14 @@ The full table with reasons is SPEC.md section 2 (D1 to D23). The ones that shap
 ### Results (one shared 3-core host, k6 on the same host; load average at the start of the E5 runs 29 to 58)
 - Sustained editors at p99 <= 200 ms, median [min-max] of 3, final configuration, 1 / 2 / 4 gateways: ladder B 500 [500-600] / 800 / 1000; ladder A 400 [350-450] / 500 / 600. Round-robin baseline (E1/E2, hours earlier): B 400 / 600 / 600, A 350 / 500 / 500.
 - Headline: 4 gateways, ladder B, 1,000 editors on 200 documents: p99 168 / 173 / 173 ms in the three runs, p50 8-9 ms; knee at 1,200 (p99 243 / 263 / 274 ms). Gateways at 56-57 % of quota, k6 66-67 %, all containers 2.1 cores, gateway RSS 54-58 MiB.
-- Scaling per doubling: ladder B 1.60x then 1.25x; ladder A 1.25x then 1.20x. Below 1.3x for the second doubling, so the CV bullet does not say "scaled".
+- Scaling per doubling: ladder B 1.60x then 1.25x; ladder A 1.25x then 1.20x. Below 1.3x for the second doubling, so the headline claim does not say "scaled".
 - Same-day control: 1 gateway, round robin, ladder B: 500 [500-500] (E2 gave 400 hours earlier; final configuration 500 [500-600]). So the one-gateway difference between E2 and E5 is the time of day or code changes since E2, not the load balancer. No same-day round-robin control for 2 and 4 gateways on ladder B (the attribution of the 2- and 4-gateway gains to hash routing rests on E4, E1 with hash routing and E5 together).
 - 1-gateway ladder A with 8 steps was ladder-limited (no knee up to 400 editors in 3 of 3 runs); the 12-step re-run gave knee 500 / 400 / 450, sustained 450 / 350 / 400.
 - Ladder A at 4 gateways is limited by k6 above 600 (76 % of its core at 600); 600 is a lower bound.
 
 ### Decisions (step 4)
-- Ladder B gave the larger N at 4 gateways, so the CV bullet uses it (1,000 editors, 200 documents, p99 173 ms).
-- The CV bullet says "ran on 1, 2 and 4 gateway nodes (2.0x the capacity of one node at 4)" and not "scaled" (SPEC section 12 rule, second doubling 1.25x).
+- Ladder B gave the larger N at 4 gateways, so the headline claim uses it (1,000 editors, 200 documents, p99 173 ms).
+- The headline claim says "ran on 1, 2 and 4 gateway nodes (2.0x the capacity of one node at 4)" and not "scaled" (SPEC section 12 rule, second doubling 1.25x).
 - Added the extension runs (`e5x`) and the same-day control (`e5r`) beyond SPEC step 4 because the 8-step 1-gateway ladder ended before its knee, and because the E2-to-E5 difference at 1 gateway needed a control.
 - `scripts/failure/run.ts --tag final` keeps the step-3 result file and writes the re-run beside it.
 - The README tables are copied from `results/summary.md`, `results/failure_summary.md` and `results/opt_summary.md`; the commands are named next to each.
