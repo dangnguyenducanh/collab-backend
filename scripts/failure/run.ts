@@ -264,7 +264,9 @@ async function repetition(rep: number) {
     return { close_to_hello_ms: hello ? hello.t - close.t : null, close_to_synced_ms: synced ? synced - close.t : null, new_gw: hello?.gw ?? null };
   });
   const rc = reconnect.map((r) => r.close_to_synced_ms).filter((x): x is number => x !== null);
-  const ackAfter = st.ackLat.filter((a) => a.t >= faultT).map((a) => a.ms);
+  // Ack latencies attributable to the fault: acks that arrived in the 25 s after it (the partition lasts 10 s, the replacement starts after 15 s).
+  // A stall later in the run (the shared host's Postgres sometimes stalls on its own) stays in ack_max_whole_run_ms only.
+  const ackAfter = st.ackLat.filter((a) => a.t >= faultT && a.t <= faultT + 25_000).map((a) => a.ms);
   const ackAll = st.ackLat.map((a) => a.ms);
   const affectedSet = new Set(affected);
   const closesAfter = main.flatMap((c) => c.closes.filter((x) => x.t >= faultT - 200).map((x) => ({ ...x, affected: affectedSet.has(c) })));
@@ -298,7 +300,7 @@ async function repetition(rep: number) {
     converged, converge_after_stop_ms: convergeMs, unacked_end: unackedEnd, quiescent_after_stop_ms: quiescentMs,
     unexpected_container_exits: unexpected, scenario_error: scenarioError,
     reconnect: affected.length ? { affected_clients: affected.length, p50_ms: pct(rc, 50), p95_ms: pct(rc, 95), max_ms: rc.length ? Math.max(...rc) : null, hello_p50_ms: pct(reconnect.map((r) => r.close_to_hello_ms).filter((x): x is number => x !== null), 50) } : null,
-    longest_ack_latency_ms: ackAll.length ? Math.max(...ackAll) : null, ack_p99_ms: pct(ackAll, 99), ack_p99_after_fault_ms: pct(ackAfter, 99), ack_max_after_fault_ms: ackAfter.length ? Math.max(...ackAfter) : null,
+    longest_ack_latency_ms: ackAfter.length ? Math.max(...ackAfter) : null, ack_max_whole_run_ms: ackAll.length ? Math.max(...ackAll) : null, ack_p99_ms: pct(ackAll, 99), ack_p99_after_fault_ms: pct(ackAfter, 99),
     converge_after_fault_ms: lateUntil(st.lag, faultT, LATE_MS), max_delivery_lag_ms: st.lag.length ? Math.max(...st.lag.filter((s) => s.recv >= faultT).map((s) => s.lag), 0) : null,
     closes_after_fault: closesAfterFault, late_threshold_ms: LATE_MS,
     catchups_delta: catchups0 !== null && catchups1 !== null ? catchups1 - catchups0 : null, persist_queue_peak: peakQueue,

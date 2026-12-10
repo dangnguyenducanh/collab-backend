@@ -27,6 +27,7 @@ const EDIT_HZ = num("EDIT_HZ", 2);
 const EPV = num("EDITORS_PER_VU", 20);
 const SAMPLE_EVERY = Math.max(1, num("LATENCY_SAMPLE_EVERY", 1));
 const AWARENESS = env("AWARENESS", "0") === "1";
+const WS_COMPRESSION = env("WS_COMPRESSION", "0") === "1"; // offer permessage-deflate (optimization O2); the gateway must have WS_COMPRESSION=1 too
 const DRAIN_S = 3; // after the last step: stop sending, wait for the last acks, then close
 
 // One tags object per step, built once: allocating {step: "3"} for every metric sample was a visible share of k6's CPU.
@@ -150,7 +151,7 @@ export default function (data) {
   }
 
   function connect(st, token) {
-    const ws = new WebSocket(`ws://${BASE}/ws/${st.doc}`, null, { headers: { authorization: `Bearer ${token}` } });
+    const ws = new WebSocket(`ws://${BASE}/ws/${st.doc}`, null, WS_COMPRESSION ? { headers: { authorization: `Bearer ${token}` }, compression: "deflate" } : { headers: { authorization: `Bearer ${token}` } });
     ws.binaryType = "arraybuffer";
     st.ws = ws;
     ws.addEventListener("open", () => { st.open = true; schedule(st); if (AWARENESS) awareness(st); });

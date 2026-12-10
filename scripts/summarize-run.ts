@@ -90,6 +90,7 @@ for (const st of k6.per_step as Array<Record<string, any>>) { // eslint-disable-
     loop_lag_p99_ms: await prom(`1000*histogram_quantile(0.99, sum by (le)(increase(collab_event_loop_lag_seconds_bucket${win})))`, b),
     batch_size_mean: await prom(`sum(increase(collab_persist_batch_size_sum${win}))/sum(increase(collab_persist_batch_size_count${win}))`, b),
     connections: await prom(`sum(collab_connections)`, b),
+    bytes_out_s: await prom(`sum(increase(collab_bytes_total{dir="out"}${win}))/${w}`, b), // payload bytes before compression
   };
   const reasons: string[] = [];
   const syncN = st.sync?.count ?? 0;
@@ -115,7 +116,7 @@ for (const st of k6.per_step as Array<Record<string, any>>) { // eslint-disable-
     k6_cpu_pct: num((k6s?.cores ?? NaN) * 100, 0), total_cores: num(totalCores, 2),
     redis_publish_s: num(rate(1, a, b), 0), pg_commits_s: num(rate(3, a, b), 0),
     server_sync_p99_ms: num(server.sync_p99_ms), server_ack_p99_ms: num(server.ack_p99_ms), loop_lag_p99_ms: num(server.loop_lag_p99_ms),
-    batch_size_mean: num(server.batch_size_mean, 1), gw_connections: num(server.connections, 0),
+    batch_size_mean: num(server.batch_size_mean, 1), gw_connections: num(server.connections, 0), gw_bytes_out_s: num(server.bytes_out_s, 0),
     step_valid: reasons.length === 0, step_notes: reasons.join("; "),
   });
 }
