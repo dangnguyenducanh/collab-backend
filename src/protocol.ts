@@ -99,6 +99,7 @@ export const readHello = (d: decoding.Decoder): Hello => ({
 export const ENV_UPDATE = 0;
 export const ENV_AWARENESS = 1;
 export const ENV_PRESENCE_REQ = 3; // "I just opened this room: send me the awareness states of your local clients"
+export const ENV_STATE_REQ = 4; // "I just opened this room and loaded Postgres; payload = my state vector: send me what I lack"
 export const ENV_RESYNC = 2; // "I could not publish for a while: read Postgres again" (payload empty)
 export interface Envelope {
   kind: number;

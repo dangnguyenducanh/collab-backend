@@ -4,7 +4,7 @@ import {
 } from "y-protocols/awareness";
 import {
   channelFor, CLOSE, decodeEnvelope, decoder, encodeAwareness, encodeEnvelope, encodeSyncStep1, encodeSyncStep2,
-  encodeSyncUpdate, encodeUpdateT, ENV_AWARENESS, ENV_PRESENCE_REQ, ENV_RESYNC, ENV_UPDATE, MAX_UPDATE_BYTES, MSG_AWARENESS, MSG_EDIT,
+  encodeSyncUpdate, encodeUpdateT, ENV_AWARENESS, ENV_PRESENCE_REQ, ENV_RESYNC, ENV_STATE_REQ, ENV_UPDATE, MAX_UPDATE_BYTES, MSG_AWARENESS, MSG_EDIT,
   MSG_SYNC, readBytes, readEdit, readType, readUint, ROLE_EDITOR, SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE, type Envelope,
 } from "../protocol.js";
 import type { Bus } from "./bus.js";
@@ -80,6 +80,7 @@ export class Room {
     for (const env of this.buffered.splice(0)) this.applyEnvelope(env);
     for (const w of this.waiting.splice(0)) w();
     this.requestPresence();
+    this.requestState();
     this.d.log.info({ msg: "room_open", doc: this.docId, rows: updates.length });
   }
 
@@ -353,6 +354,27 @@ export class Room {
     }));
   }
 
+  /**
+   * Closes the hole that "subscribe, then load" leaves: an update is published BEFORE it is committed (D17), so one that was
+   * published before our subscription and is committed after our read is in neither. Peers hold every published update in
+   * memory, so we send our state vector and they answer with the difference (found by the gateway-kill test, IT10).
+   * Redis delivers in publish order, so a peer has handled every update published before our SUBSCRIBE when it sees this.
+   */
+  private requestState() {
+    this.d.bus.publish(this.channel, encodeEnvelope({
+      kind: ENV_STATE_REQ, origin: this.d.cfg.gatewayId, tRecvMs: 0, traceparent: "", payload: Y.encodeStateVector(this.doc),
+    }));
+  }
+
+  private answerState(sv: Uint8Array) {
+    // The delete set is always part of the answer, which is what lets a delete-only update that the asker missed arrive too.
+    // ponytail: the full delete set goes out per room open and per peer; a diff of delete sets is the upgrade if documents get big.
+    const diff = Y.encodeStateAsUpdate(this.doc, sv);
+    this.d.bus.publish(this.channel, encodeEnvelope({
+      kind: ENV_UPDATE, origin: this.d.cfg.gatewayId, tRecvMs: 0, traceparent: "", payload: diff,
+    }));
+  }
+
   private answerPresence() {
     const ids = [...this.conns].flatMap((c) => [...c.awarenessIds]);
     if (!ids.length) return;
@@ -396,6 +418,8 @@ export class Room {
         void this.catchUp();
       } else if (env.kind === ENV_PRESENCE_REQ) {
         this.answerPresence();
+      } else if (env.kind === ENV_STATE_REQ) {
+        this.answerState(env.payload);
       }
     } catch (e) {
       this.d.log.warn({ msg: "bad_envelope", doc: this.docId, reason: (e as Error).message });
